@@ -1,0 +1,28 @@
+# 配置（含敏感信息）不入库
+config.yaml
+# 代理文件通常包含用户名和密码，不入库
+proxies*.txt
+*proxy*proxies*.txt
+
+# 输出结果
+output/
+# 邮箱池（邮箱清单 + 注册状态，本地维护不入库）
+data/
+data/*.json
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# IDE
+.idea/
+.vscode/
+
+# 本地参考源码压缩包（不要提交其他仓库的归档）
+*-main.zip
+*-master.zip
+
+# 临时文件
+echo_result.txt

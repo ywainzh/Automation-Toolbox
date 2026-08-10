@@ -1,0 +1,73 @@
+# ProxyScrape 自动注册脚本配置模板
+# 复制为 config.yaml 后按需修改；config.yaml 不入库
+
+base_url: https://dashboard.proxyscrape.com/v2
+impersonate: chrome146      # 浏览器指纹；curl_cffi 支持的 chrome 版本（如 chrome136/chrome146）
+timeout: 60                 # 单次请求超时（秒）；网络慢可调大
+retries: 3                  # 网络异常/5xx 重试次数
+backoff: 1.0                # 重试指数退避基数（秒）
+
+# 所有 API 请求和 Turnstile 浏览器请求共用此代理池。
+proxy_pool:
+  enabled: true
+  file: "proxies.txt"       # 相对路径以本配置文件所在目录为基准
+  validity_days: 7          # 整个代理文件的有效期
+  created_at: ""            # 留空=使用代理文件最后修改时间；也可填 ISO-8601 时间
+  expires_at: ""            # 可选的明确截止时间；填写后优先于 validity_days
+  max_failures: 2           # 单条代理连续失败多少次后进入冷却
+  cooldown_seconds: 60      # 冷却后自动放回池中；0=本次运行永久移除
+
+email:
+  prefix: dylan             # 自动生成邮箱: {prefix}{随机数}@{domain}
+  domain: "0222999.xyz"
+
+password:
+  min_length: 16
+  include_special: true
+
+turnstile:
+  provider: browser_manual   # mock | browser_manual
+  manual_token: ""          # mock：浏览器解出的真实 token（也可用 --turnstile-token 覆盖）
+  browser:
+    engine: drission         # drission（Cloudflyer 方式自动点击） | playwright（人工）
+    sign_up_url: https://dashboard.proxyscrape.com/v2/sign-up
+    headless: false         # playwright 引擎人工验证仅支持 false
+    timeout: 120            # 页面加载后等待组件和验证的总超时（秒）
+    window_size: "1280,900"
+    user_data_dir: ""       # playwright 引擎的专用 Chromium 数据目录
+    # drission 引擎：系统 Chrome 路径（已验证 Chrome 151 + 本机直连可用）
+    executable_path: "C:/Program Files/Google/Chrome/Application/chrome.exe"
+    minimum_browser_major: 150 # drission 引擎强制要求的 Chrome 主版本下限
+    block_nonessential: true # 仅屏蔽旗帜/统计/广告资源，不拦截或改写 Turnstile
+    auto_click: true         # drission 引擎：自动点击“我是人类”复选框
+    click_interval: 2.0      # 自动点击重试间隔（秒）
+    proxy_attempts: 3       # 组件加载失败时串行换代理；不是并发数
+
+email_verification:
+  provider: mock            # mock | http | microsoft
+  manual_code: ""           # mock：已收到的验证码（也可用 --verify-code 覆盖）
+  code_file: ""             # mock 备选：轮询该文件内容作为验证码
+  poll_interval: 5          # 查询验证码轮询间隔（秒）；邮件发得慢会多次查询
+  timeout: 180              # 等待验证码超时（秒）
+  http:
+    url: ""                 # 邮箱服务地址（待接入）
+    api_key: ""
+  microsoft:
+    base_url: https://mail.0222999.xyz
+    api_key: ""             # 微软邮箱服务开放接口 Key（填真实值；不入库请改用环境变量）
+    timeout: 30             # 单次 HTTP 请求超时（秒）
+    retries: 3              # 5xx/429 重试次数
+    backoff: 1.0            # 重试指数退避基数（秒）
+    impersonate: chrome146  # 邮箱服务请求的浏览器指纹
+    pool_file: data/email_pool.json   # 邮箱池文件（相对 config 目录）
+    fetch_on_start: true    # 首次运行/池为空时全量拉取邮箱
+    min_unused: 20          # 未用邮箱低于此数时自动重新拉取合并
+    force_refresh: false    # 每次启动强制全量刷新（调试用）
+    max_failures: 2         # 单邮箱注册失败多少次后永久跳过
+    subject_filter: true    # 只从主题含验证码关键词的邮件提取
+
+flow:
+  reset_code_if_needed: true   # 注册后先调 reset-verification-code 触发重发邮件
+
+output:
+  dir: output               # 结果落盘目录（可选）

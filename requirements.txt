@@ -1,0 +1,10 @@
+curl_cffi>=0.7.0
+PyYAML>=6.0
+# 人工验证方案：Playwright 启动可见 Chromium，由用户亲自完成 Turnstile。
+# 若未在配置中指定 executable_path，首次安装后还需执行：python -m playwright install chromium
+playwright>=1.50,<2
+# Cloudflyer 安全子集：仅借用 DrissionPage 的普通 Chrome/CDP 生命周期。
+# 不引入其 MITM、DNS 改写、WSSocks 或验证码自动点击模块。
+DrissionPage==4.0.5.6
+# 本地上游代理认证桥；仅做 CONNECT/TCP 转发，不进行 HTTPS MITM。
+pproxy==2.7.9
