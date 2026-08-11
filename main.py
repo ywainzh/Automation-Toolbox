@@ -4,6 +4,7 @@
 
     python main.py --email test@0222999.xyz --password 'Xx123456!@#xyz' \
         --turnstile-token '1.LVfh...' --verify-code 1cf623a317
+    python main.py --count 5   # 从邮箱池连续注册 5 个账号
 
 依赖按 config.yaml 组装；--turnstile-token / --verify-code 可覆盖 mock 配置。
 """
@@ -15,6 +16,7 @@ import os
 import secrets
 import string
 import sys
+import time
 
 import yaml
 
@@ -47,7 +49,7 @@ def _generate_email(cfg: dict) -> str:
     domain = _deep_get(cfg, "email.domain", "")
     if not domain:
         raise ValueError("config.email.domain 不能为空")
-    return f"{prefix}{secrets.randbelow(10**6):06d}@{domain}"
+    return f"{prefix}{secrets.randbelow(10 ** 6):06d}@{domain}"
 
 
 def _generate_password(cfg: dict) -> str:
@@ -73,11 +75,11 @@ def _generate_password(cfg: dict) -> str:
 
 
 def _build_proxy_pool(
-    cfg: dict,
-    *,
-    config_path: str,
-    file_override: str = "",
-    logger=None,
+        cfg: dict,
+        *,
+        config_path: str,
+        file_override: str = "",
+        logger=None,
 ):
     """按配置创建代理池；相对路径以配置文件所在目录为基准。"""
     from core.proxy_pool import ProxyPool
@@ -164,7 +166,7 @@ def _acquire_email(cfg, pool, code_provider, *, config_path: str, logger) -> str
     )
 
     should_refresh = force_refresh or (
-        fetch_on_start and pool.total_count == 0
+            fetch_on_start and pool.total_count == 0
     ) or pool.unused_count < min_unused
 
     if should_refresh:
@@ -349,11 +351,27 @@ def _print_summary(result) -> None:
     print("\n".join(lines))
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+        argv: list[str] | None = None,
+        *,
+        count: int | None = None,
+) -> int:
+    """运行注册流程。
+
+    :param count: 注册次数；未指定时读命令行 --count（默认 1）。
+        调用方（如文件末尾的 ``if __name__ == "__main__"`` 处）可直接传
+        该参数，便于不改命令行即可调整次数。
+    """
     parser = argparse.ArgumentParser(description="ProxyScrape 自动注册")
     parser.add_argument("--config", default="config.yaml", help="配置文件路径")
     parser.add_argument("--email", help="注册邮箱（默认按 config 生成或从邮箱池取）")
     parser.add_argument("--password", help="注册密码（默认按 config 生成）")
+    parser.add_argument(
+        "--count",
+        type=int,
+        default=None,
+        help="注册次数（默认用 main(count=...) 参数；两者都未指定时为 1）",
+    )
     parser.add_argument("--turnstile-token", help="手动传入 Turnstile token")
     parser.add_argument("--verify-code", help="手动传入邮箱验证码")
     parser.add_argument(
@@ -362,100 +380,134 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    # 优先级：命令行 --count > main(count=...) 参数 > 1
+    run_count = args.count if args.count is not None else count
+    count = max(1, int(run_count if run_count is not None else 1))
+
     logger = get_logger("main")
     cfg = _load_config(args.config)
 
-    password = args.password or _generate_password(cfg)
-    if not args.password:
-        logger.info("已自动生成密码（可用 --password 指定）")
+    # 每次注册的密码：--password 指定则 N 轮共用；否则每轮单独生成
+    fixed_password = args.password or ""
+    if not fixed_password:
+        logger.info("每轮自动生成密码（可用 --password 指定）")
 
-    client = None
+    if args.email and count > 1:
+        logger.warning("--email 与 --count>1 同时使用：将用同一邮箱注册 %d 次", count)
+
+    from api.account import AccountApi
+    from api.auth import AuthApi
+    from core.client import ApiClient
+    from services.register_flow import RegisterFlow
+
+    proxy_pool = _build_proxy_pool(
+        cfg,
+        config_path=args.config,
+        file_override=args.proxy_file or "",
+        logger=logger,
+    )
+    code_provider = _build_code_provider(cfg, args.verify_code)
+    turnstile_provider = _build_turnstile_provider(
+        cfg, args.turnstile_token, proxy_pool=proxy_pool
+    )
+
     email_pool = None
-    try:
-        from api.account import AccountApi
-        from api.auth import AuthApi
-        from core.client import ApiClient
-        from services.register_flow import RegisterFlow
-
-        proxy_pool = _build_proxy_pool(
-            cfg,
-            config_path=args.config,
-            file_override=args.proxy_file or "",
-            logger=logger,
-        )
-        client = ApiClient(
-            base_url=_deep_get(
-                cfg, "base_url", "https://dashboard.proxyscrape.com/v2"
-            ),
-            impersonate=_deep_get(cfg, "impersonate", "chrome146"),
-            timeout=float(_deep_get(cfg, "timeout", 60)),
-            retries=int(_deep_get(cfg, "retries", 3)),
-            backoff=float(_deep_get(cfg, "backoff", 1.0)),
-            proxy_pool=proxy_pool,
-            logger=logger,
+    if not args.email:
+        email_pool = _build_email_pool(
+            cfg, config_path=args.config, logger=logger
         )
 
-        code_provider = _build_code_provider(cfg, args.verify_code)
-
-        # 邮箱来源：--email 优先；否则用 microsoft 邮箱池；否则随机生成
-        if args.email:
-            email = args.email
-        else:
-            email_pool = _build_email_pool(
-                cfg, config_path=args.config, logger=logger
-            )
-            if email_pool is not None:
-                email = _acquire_email(
-                    cfg,
-                    email_pool,
-                    code_provider,
-                    config_path=args.config,
-                    logger=logger,
-                )
-            else:
-                email = _generate_email(cfg)
-
-        turnstile_provider = _build_turnstile_provider(
-            cfg, args.turnstile_token, proxy_pool=proxy_pool
-        )
-        flow = RegisterFlow(
-            client=client,
-            auth=AuthApi(client),
-            account=AccountApi(client),
-            turnstile=turnstile_provider,
-            code_provider=code_provider,
-            reset_code_if_needed=bool(
-                _deep_get(cfg, "flow.reset_code_if_needed", True)
-            ),
-            code_timeout=float(
-                _deep_get(cfg, "email_verification.timeout", 120)
-            ),
-            logger=logger,
-        )
-        result = flow.run(email=email, password=password)
-        if email_pool is not None:
-            email_pool.mark_used(email, password=password)
-            email_pool.save()
-            logger.info("邮箱已标记为已使用: %s", email)
-    except Exception as e:
-        logger.error("注册流程失败: %s", e)
-        if email_pool is not None:
-            email_pool.mark_failed(email, reason=str(e))
-            email_pool.save()
-            logger.info("邮箱已标记为失败: %s", email)
-        if client is not None:
-            client.close()
-        return 1
-
-    _print_summary(result)
-
+    successes = 0
+    failures = 0
+    failed_emails: list[str] = []
     output_dir = _deep_get(cfg, "output.dir", "output")
-    if output_dir:
-        path = _write_output(result, output_dir)
-        logger.info("结果已保存: %s", path)
 
-    return 0
+    for i in range(1, count + 1):
+        logger.info("===== 第 %d/%d 次注册开始 =====", i, count)
+        client = None
+        email = args.email or ""
+        try:
+            client = ApiClient(
+                base_url=_deep_get(
+                    cfg, "base_url", "https://dashboard.proxyscrape.com/v2"
+                ),
+                impersonate=_deep_get(cfg, "impersonate", "chrome146"),
+                timeout=float(_deep_get(cfg, "timeout", 60)),
+                retries=int(_deep_get(cfg, "retries", 3)),
+                backoff=float(_deep_get(cfg, "backoff", 1.0)),
+                proxy_pool=proxy_pool,
+                logger=logger,
+            )
+
+            # 邮箱来源：--email 优先；否则用邮箱池；否则随机生成
+            if not email:
+                if email_pool is not None:
+                    email = _acquire_email(
+                        cfg,
+                        email_pool,
+                        code_provider,
+                        config_path=args.config,
+                        logger=logger,
+                    )
+                else:
+                    email = _generate_email(cfg)
+
+            password = fixed_password or _generate_password(cfg)
+            flow = RegisterFlow(
+                client=client,
+                auth=AuthApi(client),
+                account=AccountApi(client),
+                turnstile=turnstile_provider,
+                code_provider=code_provider,
+                reset_code_if_needed=bool(
+                    _deep_get(cfg, "flow.reset_code_if_needed", True)
+                ),
+                code_timeout=float(
+                    _deep_get(cfg, "email_verification.timeout", 120)
+                ),
+                logger=logger,
+            )
+            result = flow.run(email=email, password=password)
+            successes += 1
+            if email_pool is not None:
+                email_pool.mark_used(email, password=password)
+                email_pool.save()
+                logger.info("邮箱已标记为已使用: %s", email)
+
+            _print_summary(result)
+            if output_dir:
+                path = _write_output(result, output_dir)
+                logger.info("结果已保存: %s", path)
+        except Exception as e:
+            failures += 1
+            failed_emails.append(email)
+            logger.error("第 %d/%d 次注册失败: %s", i, count, e)
+            if email_pool is not None and email:
+                email_pool.mark_failed(email, reason=str(e))
+                email_pool.save()
+                logger.info("邮箱已标记为失败: %s", email)
+        finally:
+            if client is not None:
+                client.close()
+
+        # 注册一个后随机等待 5-20s，避免过快连续注册被风控
+        if i < count:
+            delay = secrets.randbelow(16) + 5
+            logger.info("===== 随机等待 %ds 后进行第 %d/%d 次注册 =====", delay, i + 1, count)
+            time.sleep(delay)
+
+    logger.info(
+        "===== 全部完成：成功 %d，失败 %d（共 %d 次）=====",
+        successes,
+        failures,
+        count,
+    )
+    if failed_emails:
+        logger.info("失败邮箱: %s", ", ".join(failed_emails))
+    return 0 if failures == 0 else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # 在这里手动修改注册次数；命令行 --count 可覆盖此值
+    count = 3
+    sys.exit(main(count=count))

@@ -42,6 +42,16 @@ proxy_pool:
 .\venv\Scripts\python.exe main.py
 ```
 
+连续注册多个账号（每轮新建 API 会话，从邮箱池依次取用未用邮箱，
+重复利用已开好的 Turnstile 浏览器）：
+
+```powershell
+.\venv\Scripts\python.exe main.py --count 3
+```
+
+单轮注册失败不会中断整体循环，会记录失败邮箱并继续下一轮，最后汇总
+成功/失败次数。用 ``--email`` 指定邮箱时只适合单轮；多轮请使用邮箱池。
+
 临时覆盖代理文件路径：
 
 ```powershell
