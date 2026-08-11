@@ -262,5 +262,161 @@ output:
         self.assertEqual(entries["b@outlook.com"]["status"], "unused")
 
 
+class Sub2ApiMainTests(unittest.TestCase):
+    """main 接入 Sub2API 上传+轮询流程。"""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.pool_file = self.root / "email_pool.json"
+        self.pool_file.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "emails": [
+                        {
+                            "email": "a@outlook.com",
+                            "primary": "a@outlook.com",
+                            "source": "microsoft",
+                            "status": "unused",
+                            "failure_count": 0,
+                            "created_at": "2026-08-09T00:00:00Z",
+                            "used_at": None,
+                            "last_error": "",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.cfg = self.root / "config.yaml"
+        self.cfg.write_text(
+            f"""
+base_url: https://example.test
+impersonate: chrome116
+timeout: 5
+retries: 1
+backoff: 0
+proxy_pool:
+  enabled: false
+email:
+  prefix: dylan
+  domain: "0222999.xyz"
+password:
+  min_length: 16
+  include_special: true
+turnstile:
+  provider: mock
+  manual_token: "fake-token"
+email_verification:
+  provider: microsoft
+  manual_code: "fake-code"
+  microsoft:
+    base_url: https://mail.example.test
+    api_key: "test-key"
+    pool_file: {self.pool_file}
+    fetch_on_start: false
+    min_unused: 1
+    max_failures: 2
+flow:
+  reset_code_if_needed: false
+output:
+  dir: {self.root / "output"}
+sub2api:
+  enabled: true
+  base_url: https://sub2api.example
+  api_key: admin-test-key
+  timeout: 5
+  poll_interval: 0.01
+  poll_timeout: 30
+  expires_in_days: 0
+""",
+            encoding="utf-8",
+        )
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _read_pool(self) -> list[dict]:
+        with open(self.pool_file, encoding="utf-8") as f:
+            return json.load(f)["emails"]
+
+    def _run(self, uploader) -> int:
+        import main as main_mod
+        from core.client import ApiClient
+        from core.mail_http import MailHttpClient
+        from services.register_flow import RegisterFlow
+
+        def fake_run(flow_self, *, email, password):
+            from unittest.mock import MagicMock
+
+            return MagicMock(
+                registration=_registration(email),
+                overview=MagicMock(key="k", is_trial=True, max_connections=5, bandwidth=100),
+                account_id=f"acc-{email.split('@')[0]}",
+                proxies=[MagicMock(url="http://u:p@1.2.3.4:80")],
+                accounts_summary=[],
+            )
+
+        with (
+            patch.object(ApiClient, "_build_session", return_value=FakeSession()),
+            patch.object(MailHttpClient, "_build_session", return_value=FakeSession()),
+            patch.object(RegisterFlow, "run", autospec=True, side_effect=fake_run),
+            patch.object(main_mod.time, "sleep", return_value=None),
+            patch("main._build_sub2api_uploader", return_value=uploader),
+        ):
+            return main_mod.main(
+                ["--config", str(self.cfg), "--turnstile-token", "t", "--verify-code", "c"]
+            )
+
+    def test_upload_and_wait_called_on_success(self) -> None:
+        calls = []
+
+        class FakeUploader:
+            def __init__(self, **kw):
+                calls.append(("init", kw.get("api_key")))
+
+            def upload_proxy_file(self, file_path, *, source_name=None, expires_in_days=None):
+                calls.append(("upload", Path(file_path).exists(), source_name, expires_in_days))
+                return {"id": 99}
+
+            def wait_import_job(self, job_id, timeout=None):
+                calls.append(("wait", job_id, timeout))
+                return {"id": 99, "status": "completed"}
+
+            def close(self):
+                calls.append(("close",))
+
+        code = self._run(FakeUploader())
+        self.assertEqual(code, 0)
+        # 上传、轮询、关闭 都被调用（构造由 mock 替换，不验证 api_key）
+        upload = [c for c in calls if c[0] == "upload"]
+        self.assertEqual(len(upload), 1)
+        self.assertTrue(upload[0][1])  # 上传的文件确实存在
+        self.assertEqual(upload[0][3], None)  # expires 0 -> None
+        self.assertIn(("wait", 99, 30.0), calls)
+        self.assertIn(("close",), calls)
+
+    def test_upload_failure_does_not_fail_registration(self) -> None:
+        class BoomUploader:
+            def __init__(self, **kw):
+                pass
+
+            def upload_proxy_file(self, **kw):
+                raise RuntimeError("上传接口 500")
+
+            def wait_import_job(self, **kw):
+                raise AssertionError("不应轮询")
+
+            def close(self):
+                pass
+
+        code = self._run(BoomUploader())
+        # 注册成功，上传失败不影响 exit code
+        self.assertEqual(code, 0)
+        entries = {e["email"]: e for e in self._read_pool()}
+        self.assertEqual(entries["a@outlook.com"]["status"], "used")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -25,3 +25,28 @@ def encode_multipart(fields: dict) -> CurlMime:
     for name, value in fields.items():
         mime.addpart(name, data=str(value).encode("utf-8"))
     return mime
+
+
+def encode_multipart_file(
+    *,
+    field_name: str,
+    file_path: str,
+    filename: str | None = None,
+    content_type: str | None = None,
+    text_fields: dict | None = None,
+) -> CurlMime:
+    """封装 multipart 表单：一个文件字段 + 若干文本字段。
+
+    供文件上传接口使用（如 Sub2API 节点上传）。``local_path`` 直接指定
+    本地文件路径，curl_cffi 在请求时读取，不占用额外内存。
+    """
+    mime = CurlMime()
+    for name, value in (text_fields or {}).items():
+        mime.addpart(name, data=str(value).encode("utf-8"))
+    mime.addpart(
+        field_name,
+        filename=filename or file_path.rsplit("/", 1)[-1].rsplit("\\", 1)[-1],
+        local_path=file_path,
+        content_type=content_type or "text/plain",
+    )
+    return mime

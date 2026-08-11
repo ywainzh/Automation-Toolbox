@@ -71,3 +71,15 @@ flow:
 
 output:
   dir: output               # 结果落盘目录（可选）
+
+# Sub2API 生产节点自动上传：注册成功导出节点文件后上传，并轮询导入任务。
+# api_key 为生产管理员密钥，仅限本机，勿提交/勿写入日志。
+sub2api:
+  enabled: false            # 是否在注册成功后上传节点文件
+  base_url: https://sub2api.zyspeed.xyz
+  api_key: ""               # 生产管理员密钥（必填，见私密接口文档）
+  timeout: 60               # 单次 HTTP 请求超时（秒）
+  poll_interval: 5          # 查询导入任务轮询间隔（秒）
+  poll_timeout: 900         # 等待导入任务结束的最长秒数（0=无限等待）
+  expires_in_days: 0        # 有效天数；0/不填=永久有效
+

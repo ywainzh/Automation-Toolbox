@@ -310,6 +310,57 @@ def _build_code_provider(cfg: dict, cli_code: str):
     )
 
 
+def _build_sub2api_uploader(cfg: dict, *, logger=None):
+    """按 config.sub2api 构建 Sub2API 上传器；未启用或配置缺失时返回 None。"""
+    from services.sub2api_uploader import Sub2ApiUploader
+
+    enabled = bool(_deep_get(cfg, "sub2api.enabled", False))
+    if not enabled:
+        return None
+    base_url = str(_deep_get(cfg, "sub2api.base_url", "")).strip()
+    api_key = str(_deep_get(cfg, "sub2api.api_key", "")).strip()
+    if not base_url or not api_key:
+        logger.warning("sub2api 已启用但 base_url/api_key 未配置，跳过节点上传")
+        return None
+    return Sub2ApiUploader(
+        base_url=base_url,
+        api_key=api_key,
+        timeout=float(_deep_get(cfg, "sub2api.timeout", 60)),
+        poll_interval=float(_deep_get(cfg, "sub2api.poll_interval", 5)),
+        logger=logger,
+    )
+
+
+def _upload_and_wait(uploader, file_path: str, email: str, cfg: dict, *, logger) -> dict:
+    """上传节点文件到 Sub2API 并轮询导入任务直至结束。
+
+    来源名称含账号标识（邮箱前缀）和时间戳，便于追踪；日志只记录
+    任务 ID、来源名称和汇总数量，不含密钥或代理账号密码。
+    """
+    from services.sub2api_uploader import Sub2ApiUploadError
+
+    source_name = f"{email.split('@')[0]}-{int(time.time())}"
+    expires = int(_deep_get(cfg, "sub2api.expires_in_days", 0) or 0)
+    poll_timeout = float(_deep_get(cfg, "sub2api.poll_timeout", 900) or 0)
+
+    logger.info("===== 上传节点文件到 Sub2API 开始 =====")
+    job = uploader.upload_proxy_file(
+        file_path,
+        source_name=source_name,
+        expires_in_days=expires or None,
+    )
+    try:
+        result = uploader.wait_import_job(
+            job.get("id"), timeout=poll_timeout or None
+        )
+    except Sub2ApiUploadError:
+        raise
+    except Exception as e:
+        raise Sub2ApiUploadError(f"等待导入任务异常: {e}") from e
+    logger.info("===== 节点上传/导入流程完成 =====")
+    return result
+
+
 def _write_output(result, output_dir: str) -> str:
     """把代理列表导出为 txt 文件，返回文件路径。
 
@@ -416,6 +467,7 @@ def main(
         email_pool = _build_email_pool(
             cfg, config_path=args.config, logger=logger
         )
+    sub2api = _build_sub2api_uploader(cfg, logger=logger)
 
     successes = 0
     failures = 0
@@ -475,9 +527,23 @@ def main(
                 logger.info("邮箱已标记为已使用: %s", email)
 
             _print_summary(result)
+            path = ""
             if output_dir:
                 path = _write_output(result, output_dir)
                 logger.info("结果已保存: %s", path)
+
+            # 节点文件上传 Sub2API 并等待导入任务结束（独立流程，失败不影响注册成功）
+            if sub2api is not None and path:
+                try:
+                    _upload_and_wait(
+                        sub2api,
+                        path,
+                        email,
+                        cfg,
+                        logger=logger,
+                    )
+                except Exception as e:
+                    logger.warning("节点上传/导入流程失败（注册已成功）: %s", e)
         except Exception as e:
             failures += 1
             failed_emails.append(email)
@@ -495,6 +561,9 @@ def main(
             delay = secrets.randbelow(16) + 5
             logger.info("===== 随机等待 %ds 后进行第 %d/%d 次注册 =====", delay, i + 1, count)
             time.sleep(delay)
+
+    if sub2api is not None:
+        sub2api.close()
 
     logger.info(
         "===== 全部完成：成功 %d，失败 %d（共 %d 次）=====",
