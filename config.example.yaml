@@ -81,5 +81,5 @@ sub2api:
   timeout: 60               # 单次 HTTP 请求超时（秒）
   poll_interval: 5          # 查询导入任务轮询间隔（秒）
   poll_timeout: 900         # 等待导入任务结束的最长秒数（0=无限等待）
-  expires_in_days: 0        # 有效天数；0/不填=永久有效
+  expires_in_days: 7        # 有效天数；这批 IP 只有 7 天有效期，默认 7
 

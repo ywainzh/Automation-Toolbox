@@ -340,7 +340,7 @@ def _upload_and_wait(uploader, file_path: str, email: str, cfg: dict, *, logger)
     from services.sub2api_uploader import Sub2ApiUploadError
 
     source_name = f"{email.split('@')[0]}-{int(time.time())}"
-    expires = int(_deep_get(cfg, "sub2api.expires_in_days", 0) or 0)
+    expires = int(_deep_get(cfg, "sub2api.expires_in_days", 7) or 7)
     poll_timeout = float(_deep_get(cfg, "sub2api.poll_timeout", 900) or 0)
 
     logger.info("===== 上传节点文件到 Sub2API 开始 =====")

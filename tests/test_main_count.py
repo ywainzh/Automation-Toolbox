@@ -329,7 +329,7 @@ sub2api:
   timeout: 5
   poll_interval: 0.01
   poll_timeout: 30
-  expires_in_days: 0
+  expires_in_days: 7
 """,
             encoding="utf-8",
         )
@@ -393,7 +393,7 @@ sub2api:
         upload = [c for c in calls if c[0] == "upload"]
         self.assertEqual(len(upload), 1)
         self.assertTrue(upload[0][1])  # 上传的文件确实存在
-        self.assertEqual(upload[0][3], None)  # expires 0 -> None
+        self.assertEqual(upload[0][3], 7)  # 默认 7 天有效期
         self.assertIn(("wait", 99, 30.0), calls)
         self.assertIn(("close",), calls)
 
