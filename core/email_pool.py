@@ -35,6 +35,12 @@ _STATUS_USED = "used"
 _STATUS_FAILED = "failed"
 _STATUS_SKIPPED = "skipped"
 
+# 邮箱来源标识：微软邮箱服务 / Cloud Mail 邮箱服务
+_SOURCE_MICROSOFT = "microsoft"
+_SOURCE_CLOUD = "cloud_mail"
+# 取用时的来源优先级：微软邮箱服务优先，Cloud Mail 作为备用
+_DEFAULT_SOURCES = (_SOURCE_MICROSOFT, _SOURCE_CLOUD)
+
 
 class EmailPoolError(RuntimeError):
     """邮箱池配置或运行错误。"""
@@ -92,6 +98,8 @@ class EmailPool:
                     continue
                 email = str(entry["email"]).strip().lower()
                 if email:
+                    # 兼容旧记录：无 source 视为微软邮箱
+                    entry.setdefault("source", _SOURCE_MICROSOFT)
                     self._entries[email] = entry
             self._loaded = True
 
@@ -124,8 +132,14 @@ class EmailPool:
 
     # ---- 数据 ----
 
-    def upsert_accounts(self, accounts: list[EmailAccount]) -> int:
-        """合并邮箱服务拉取的账号；已存在则保留状态，返回新增数。"""
+    def upsert_accounts(
+        self, accounts: list[EmailAccount], *, source: str = _SOURCE_MICROSOFT
+    ) -> int:
+        """合并邮箱服务拉取的账号；已存在则保留状态，返回新增数。
+
+        :param source: 邮箱来源标识（microsoft / cloud_mail），新记录写入。
+        """
+        source = source or _SOURCE_MICROSOFT
         with self._lock:
             added = 0
             for acc in accounts:
@@ -136,7 +150,7 @@ class EmailPool:
                     self._entries[email] = {
                         "email": email,
                         "primary": acc.primary_account,
-                        "source": "microsoft",
+                        "source": source,
                         "status": _STATUS_UNUSED,
                         "failure_count": 0,
                         "created_at": _now_iso(),
@@ -146,22 +160,46 @@ class EmailPool:
                     added += 1
             return added
 
-    def acquire(self) -> str:
-        """取一个未用邮箱（优先 unused，其次 failed<max）；无可用抛异常。"""
+    def acquire(
+        self, prefer_sources: tuple[str, ...] | None = None
+    ) -> str:
+        """取一个未用邮箱（优先 unused，其次 failed<max）；无可用抛异常。
+
+        :param prefer_sources: 来源优先级元组；None 用默认
+            ``(microsoft, cloud_mail)``。默认行为对单来源池不变。
+        """
+        email, _ = self.acquire_entry(prefer_sources=prefer_sources)
+        return email
+
+    def acquire_entry(
+        self, prefer_sources: tuple[str, ...] | None = None
+    ) -> tuple[str, str]:
+        """取邮箱并返回 ``(email, source)``；无可用抛 ``EmailPoolEmptyError``。
+
+        按 ``prefer_sources`` 顺序遍历来源，每个来源内优先 unused、其次
+        failed(<max_failures)。
+        """
+        sources = prefer_sources or _DEFAULT_SOURCES
         with self._lock:
-            # 优先 unused
-            for email, entry in self._entries.items():
-                if entry.get("status") == _STATUS_UNUSED:
-                    entry["status"] = _STATUS_IN_PROGRESS
-                    return email
-            # 其次 failed（未达阈值）
-            for email, entry in self._entries.items():
-                if (
-                    entry.get("status") == _STATUS_FAILED
-                    and int(entry.get("failure_count", 0)) < self.max_failures
-                ):
-                    entry["status"] = _STATUS_IN_PROGRESS
-                    return email
+            # 第一遍：优先 unused（按来源优先级）
+            for source in sources:
+                for email, entry in self._entries.items():
+                    if (
+                        entry.get("source", _SOURCE_MICROSOFT) == source
+                        and entry.get("status") == _STATUS_UNUSED
+                    ):
+                        entry["status"] = _STATUS_IN_PROGRESS
+                        return email, source
+            # 第二遍：failed（未达阈值）
+            for source in sources:
+                for email, entry in self._entries.items():
+                    if (
+                        entry.get("source", _SOURCE_MICROSOFT) == source
+                        and entry.get("status") == _STATUS_FAILED
+                        and int(entry.get("failure_count", 0)) < self.max_failures
+                    ):
+                        entry["status"] = _STATUS_IN_PROGRESS
+                        return email, source
             counts = {
                 s: sum(
                     1
@@ -170,11 +208,17 @@ class EmailPool:
                 )
                 for s in (_STATUS_USED, _STATUS_SKIPPED, _STATUS_FAILED)
             }
+            by_source = self._counts_by_source_locked()
+            src_desc = "，".join(
+                f"{k}: {v['total']}个/{v['unused']}未用"
+                for k, v in sorted(by_source.items())
+            )
             raise EmailPoolEmptyError(
                 f"邮箱池没有可用邮箱（共 {len(self._entries)} 个："
                 f"used {counts.get(_STATUS_USED, 0)}，"
                 f"skipped {counts.get(_STATUS_SKIPPED, 0)}，"
-                f"failed {counts.get(_STATUS_FAILED, 0)}）。"
+                f"failed {counts.get(_STATUS_FAILED, 0)}"
+                f"{'；来源 ' + src_desc if src_desc else ''}）。"
                 "请配置 email_verification.microsoft.force_refresh: true "
                 "重新拉取，或检查邮箱账号状态。"
             )
@@ -232,6 +276,50 @@ class EmailPool:
         with self._lock:
             entry = self._entries.get(email.strip().lower())
             return entry.get("status") if entry else None
+
+    def source_of(self, email: str) -> str | None:
+        """返回指定邮箱的来源标识；未知邮箱或旧记录返回默认值。"""
+        with self._lock:
+            entry = self._entries.get(email.strip().lower())
+            return (
+                entry.get("source", _SOURCE_MICROSOFT)
+                if entry else None
+            )
+
+    def unused_by_source(self, source: str) -> int:
+        """统计指定来源中状态为 unused 的邮箱数。"""
+        source = source or _SOURCE_MICROSOFT
+        with self._lock:
+            return sum(
+                1
+                for e in self._entries.values()
+                if e.get("source", _SOURCE_MICROSOFT) == source
+                and e.get("status") == _STATUS_UNUSED
+            )
+
+    def has_source(self, source: str) -> bool:
+        """池中是否存在指定来源的记录。"""
+        source = source or _SOURCE_MICROSOFT
+        with self._lock:
+            return any(
+                e.get("source", _SOURCE_MICROSOFT) == source
+                for e in self._entries.values()
+            )
+
+    def counts_by_source(self) -> dict[str, dict]:
+        """按来源统计邮箱池数量，返回 ``{source: {total, unused}}``。"""
+        with self._lock:
+            return self._counts_by_source_locked()
+
+    def _counts_by_source_locked(self) -> dict[str, dict]:
+        counts: dict[str, dict] = {}
+        for e in self._entries.values():
+            src = e.get("source", _SOURCE_MICROSOFT)
+            stat = counts.setdefault(src, {"total": 0, "unused": 0})
+            stat["total"] += 1
+            if e.get("status") == _STATUS_UNUSED:
+                stat["unused"] += 1
+        return counts
 
     def _count(self, status: str) -> int:
         with self._lock:

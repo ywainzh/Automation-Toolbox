@@ -14,9 +14,11 @@ from __future__ import annotations
 import argparse
 import os
 import secrets
+import shutil
 import string
 import sys
 import time
+from datetime import date, datetime, timedelta
 
 import yaml
 
@@ -41,6 +43,29 @@ def _deep_get(cfg: dict, key: str, default=None):
             return default
         cur = cur[part]
     return cur
+
+
+def _proxy_of(cfg: dict) -> str:
+    """读取顶层默认代理配置（如 http://127.0.0.1:7897）。
+
+    节点池(proxy_pool)存在时由 ApiClient 优先于该值；本函数只负责把
+    配置里显式指定的默认本地代理传给各 HTTP 客户端与 Turnstile 浏览器。
+    """
+    return str(_deep_get(cfg, "proxy", "") or "").strip()
+
+
+def _now() -> datetime:
+    """本地当前时间（输出按本地日期归档）。"""
+    return datetime.now()
+
+
+# 一天的时长（用 timedelta 便于按天做保留期比较）
+_DAY = timedelta(days=1)
+
+
+def _rmtree(path: str) -> None:
+    """删除目录树（内部辅助，便于测试替换）。"""
+    shutil.rmtree(path)
 
 
 def _generate_email(cfg: dict) -> str:
@@ -87,7 +112,7 @@ def _build_proxy_pool(
     enabled = bool(_deep_get(cfg, "proxy_pool.enabled", True))
     if not enabled:
         if logger:
-            logger.warning("代理池已被显式禁用，网络请求将不会使用代理")
+            logger.info("代理池已禁用；将为每个客户端使用默认代理配置")
         return None
 
     raw_path = str(file_override or _deep_get(cfg, "proxy_pool.file", "")).strip()
@@ -115,14 +140,15 @@ def _build_proxy_pool(
 
 
 def _build_email_pool(cfg: dict, *, config_path: str, logger=None):
-    """仅当使用 microsoft 邮箱服务时返回邮箱池；否则返回 None。
+    """仅当使用 microsoft / auto 邮箱服务时返回邮箱池；否则返回 None。
 
     邮箱池文件路径相对配置文件所在目录展开（同 proxy_pool 的处理方式）。
+    auto 模式与微软共用同一个池文件（两种来源混存，source 区分）。
     """
     from core.email_pool import EmailPool
 
     provider = _deep_get(cfg, "email_verification.provider", "mock")
-    if provider != "microsoft":
+    if provider not in ("microsoft", "auto"):
         return None
 
     raw_path = str(
@@ -142,52 +168,163 @@ def _build_email_pool(cfg: dict, *, config_path: str, logger=None):
     )
 
 
-def _acquire_email(cfg, pool, code_provider, *, config_path: str, logger) -> str:
-    """从邮箱池取一个未用邮箱；必要时先向邮箱服务全量拉取并落盘。
+def _build_cloud_client(cfg: dict, *, logger):
+    """按 config.email_verification.cloud_mail 构建 Cloud Mail HTTP 客户端。
 
-    触发重新拉取的条件（任一满足）：
-    - ``force_refresh``：每次启动强制全量刷新
-    - ``fetch_on_start`` 且池文件首次创建（拉取前为空）
-    - 未用邮箱数低于 ``min_unused``
-
-    池为空时抛出带指引的明确错误，不静默回退到随机生成。
+    凭据缺失时抛 ValueError（由上层给出指引，但不打印密码/token）。
     """
-    from providers.email_verification.microsoft import MicrosoftMailProvider
+    from core.cloud_mail_http import CloudMailHttpClient
+
+    return CloudMailHttpClient(
+        base_url=_deep_get(
+            cfg, "email_verification.cloud_mail.api_base_url", ""
+        ),
+        admin_email=_deep_get(
+            cfg, "email_verification.cloud_mail.admin_email", ""
+        ),
+        admin_password=_deep_get(
+            cfg, "email_verification.cloud_mail.admin_password", ""
+        ),
+        timeout=float(
+            _deep_get(cfg, "email_verification.cloud_mail.timeout", 30)
+        ),
+        retries=int(
+            _deep_get(cfg, "email_verification.cloud_mail.retries", 3)
+        ),
+        backoff=float(
+            _deep_get(cfg, "email_verification.cloud_mail.backoff", 1.0)
+        ),
+        impersonate=_deep_get(
+            cfg, "email_verification.cloud_mail.impersonate", "chrome146"
+        ),
+        login_cooldown=float(
+            _deep_get(cfg, "email_verification.cloud_mail.login_cooldown", 5.0)
+        ),
+        proxy=_proxy_of(cfg),
+        logger=logger,
+    )
+
+
+def _build_cloud_domains(cfg: dict) -> set[str]:
+    """读取可用域名列表（小写去重），用于邮箱归属路由兜底。"""
+    domains = _deep_get(
+        cfg, "email_verification.cloud_mail.available_domains", []
+    ) or []
+    return {str(d).strip().lower() for d in domains if str(d).strip()}
+
+
+def _should_refresh(cfg: dict, section: str, *, pool, source: str) -> bool:
+    """判断指定来源是否达到重新拉取条件。
+
+    每个来源各自独立判断：force_refresh / fetch_on_start 且该源为空 /
+    未用数低于 min_unused。
+    """
+    force_refresh = bool(_deep_get(cfg, f"email_verification.{section}.force_refresh", False))
+    fetch_on_start = bool(_deep_get(cfg, f"email_verification.{section}.fetch_on_start", True))
+    min_unused = int(_deep_get(cfg, f"email_verification.{section}.min_unused", 20))
+    return (
+        force_refresh
+        or (fetch_on_start and not pool.has_source(source))
+        or pool.unused_by_source(source) < min_unused
+    )
+
+
+def _claim_cloud_account(cfg, cloud_provider, pool, *, prefix: str, logger) -> str:
+    """列表用尽后新建一个 Cloud Mail 邮箱，写入池并取用。
+
+    新建失败换随机名重试 ≤3 次；仍失败抛异常（由上层计入该轮失败）。
+    成功返回的邮箱已被标记为 in_progress（本次注册用）。
+    """
+    domains = sorted(_build_cloud_domains(cfg))
+    if not domains:
+        raise RuntimeError(
+            "Cloud Mail 已启用但 available_domains 为空；请在 config 中配置域名"
+        )
+    domain = domains[0]
+    for attempt in range(1, 4):
+        local_part = f"{prefix}{secrets.randbelow(10 ** 6):06d}"
+        try:
+            acc = cloud_provider.create_account(local_part, domain)
+        except Exception as e:
+            logger.warning(
+                "Cloud Mail 新建邮箱失败（第 %d 次）: %s", attempt, e
+            )
+            continue
+        pool.upsert_accounts([acc], source="cloud_mail")
+        pool.save()
+        logger.info("Cloud Mail 新建邮箱已入池: %s", acc.email)
+        # 取用新建邮箱（标记 in_progress），供本次注册使用
+        email, _source = pool.acquire_entry(prefer_sources=("cloud_mail",))
+        logger.info("从邮箱池取用新建邮箱: %s", email)
+        return email
+    raise RuntimeError("Cloud Mail 连续新建邮箱失败（已重试 3 次）")
+
+
+def _acquire_email(cfg, pool, providers, *, config_path: str, prefix: str, logger) -> str:
+    """从邮箱池取一个未用邮箱；必要时先向各邮箱源全量拉取并落盘。
+
+    - 微软邮箱优先，Cloud Mail 备用（来源优先级见 email_pool）；
+    - 每个启用来源独立判断是否重新拉取；
+    - 微软/Cloud 列表都用尽后，若 Cloud 启用则自动新建邮箱补充。
+
+    ``providers`` 形如 ``{"microsoft": Provider|None, "cloud": Provider|None}``，
+    由 main 组装传入，便于测试注入 Fake。
+    """
+    from core.email_pool import EmailPoolEmptyError
 
     pool.load()
-    force_refresh = bool(
-        _deep_get(cfg, "email_verification.microsoft.force_refresh", False)
-    )
-    fetch_on_start = bool(
-        _deep_get(cfg, "email_verification.microsoft.fetch_on_start", True)
-    )
-    min_unused = int(
-        _deep_get(cfg, "email_verification.microsoft.min_unused", 20)
-    )
 
-    should_refresh = force_refresh or (
-            fetch_on_start and pool.total_count == 0
-    ) or pool.unused_count < min_unused
+    cloud_enabled = providers.get("cloud") is not None
+    ms_enabled = providers.get("microsoft") is not None
 
-    if should_refresh:
-        if not isinstance(code_provider, MicrosoftMailProvider):
-            raise RuntimeError(
-                "邮箱池需要刷新，但验证码 provider 不是 MicrosoftMailProvider"
-            )
-        logger.info("正在从邮箱服务全量拉取邮箱账号...")
-        accounts = code_provider.fetch_accounts()
-        added = pool.upsert_accounts(accounts)
+    # 微软来源刷新
+    if ms_enabled and _should_refresh(
+        cfg, "microsoft", pool=pool, source="microsoft"
+    ):
+        logger.info("正在从微软邮箱服务全量拉取邮箱账号...")
+        accounts = providers["microsoft"].fetch_accounts()
+        added = pool.upsert_accounts(accounts, source="microsoft")
         pool.save()
         logger.info(
-            "邮箱池现有 %d 个（本次新增 %d），未用 %d 个",
-            pool.total_count,
-            added,
-            pool.unused_count,
+            "微软邮箱池现有 %d 个（本次新增 %d），未用 %d 个",
+            pool.total_count, added, pool.unused_count,
         )
 
-    email = pool.acquire()
-    logger.info("从邮箱池取用邮箱: %s", email)
-    return email
+    # Cloud Mail 来源刷新（拉取列表）
+    if cloud_enabled and _should_refresh(
+        cfg, "cloud_mail", pool=pool, source="cloud_mail"
+    ):
+        logger.info("正在从 Cloud Mail 全量拉取邮箱账号...")
+        accounts = providers["cloud"].fetch_accounts()
+        added = pool.upsert_accounts(accounts, source="cloud_mail")
+        pool.save()
+        logger.info(
+            "Cloud Mail 邮箱池现有 %d 个（本次新增 %d），未用 %d 个",
+            pool.total_count, added, pool.unused_count,
+        )
+
+    # 先取一个（微软优先，Cloud 备用）
+    try:
+        email, _source = pool.acquire_entry()
+        logger.info("从邮箱池取用邮箱: %s", email)
+        return email
+    except EmailPoolEmptyError:
+        pass
+
+    # 池空：Cloud 启用时新建补充（列表用尽兜底）
+    if cloud_enabled:
+        return _claim_cloud_account(
+            cfg,
+            providers["cloud"],
+            pool,
+            prefix=prefix,
+            logger=logger,
+        )
+
+    # 都没有可用 -> 明确报错，不静默回退随机生成
+    raise EmailPoolEmptyError(
+        "邮箱池与 Cloud Mail 新建均无可用邮箱，请检查邮箱账号状态"
+    )
 
 
 def _build_turnstile_provider(cfg: dict, cli_token: str, *, proxy_pool=None):
@@ -232,6 +369,7 @@ def _build_turnstile_provider(cfg: dict, cli_token: str, *, proxy_pool=None):
                     _deep_get(cfg, "turnstile.browser.proxy_attempts", 3)
                 ),
                 proxy_pool=proxy_pool,
+                proxy=_proxy_of(cfg),
             )
         return ManualBrowserTurnstileProvider(
             sign_up_url=_deep_get(
@@ -252,6 +390,7 @@ def _build_turnstile_provider(cfg: dict, cli_token: str, *, proxy_pool=None):
                 _deep_get(cfg, "turnstile.browser.proxy_attempts", 3)
             ),
             proxy_pool=proxy_pool,
+            proxy=_proxy_of(cfg),
         )
     if provider == "mock":
         return MockTurnstileProvider(
@@ -263,8 +402,58 @@ def _build_turnstile_provider(cfg: dict, cli_token: str, *, proxy_pool=None):
     )
 
 
-def _build_code_provider(cfg: dict, cli_code: str):
-    """按 config.email_verification.provider 构建验证码提供者。"""
+def _build_cloud_provider(cfg: dict):
+    """按 config.email_verification.cloud_mail 构建 CloudMailProvider。
+
+    构造失败（凭据缺失/域名空）抛 ValueError，由上层给出指引。
+    """
+    from providers.email_verification.cloud_mail import CloudMailProvider
+
+    client = _build_cloud_client(cfg, logger=None)
+    return CloudMailProvider(
+        http_client=client,
+        poll_interval=float(_deep_get(cfg, "email_verification.poll_interval", 5)),
+    )
+
+
+def _build_microsoft_provider(cfg: dict):
+    """按 config.email_verification.microsoft 构建 MicrosoftMailProvider。"""
+    from core.mail_http import MailHttpClient
+    from providers.email_verification.microsoft import MicrosoftMailProvider
+
+    client = MailHttpClient(
+        base_url=_deep_get(
+            cfg,
+            "email_verification.microsoft.base_url",
+            "https://mail.0222999.xyz",
+        ),
+        api_key=_deep_get(
+            cfg, "email_verification.microsoft.api_key", ""
+        ),
+        timeout=float(_deep_get(cfg, "email_verification.microsoft.timeout", 30)),
+        retries=int(_deep_get(cfg, "email_verification.microsoft.retries", 3)),
+        backoff=float(_deep_get(cfg, "email_verification.microsoft.backoff", 1.0)),
+        impersonate=_deep_get(
+            cfg, "email_verification.microsoft.impersonate", "chrome146"
+        ),
+        proxy=_proxy_of(cfg),
+    )
+    return MicrosoftMailProvider(
+        http_client=client,
+        poll_interval=float(_deep_get(cfg, "email_verification.poll_interval", 5)),
+        subject_filter=bool(
+            _deep_get(cfg, "email_verification.microsoft.subject_filter", True)
+        ),
+    )
+
+
+def _build_code_provider(cfg: dict, cli_code: str, *, pool=None):
+    """按 config.email_verification.provider 构建验证码提供者。
+
+    - ``microsoft``：只用微软邮箱服务；
+    - ``cloud_mail``：只用 Cloud Mail（列表优先，新建兜底）；
+    - ``auto``：微软优先、Cloud Mail 备用，按邮箱归属自动路由。
+    """
     from providers.email_verification.http import HTTPVerificationCodeProvider
     from providers.email_verification.microsoft import MicrosoftMailProvider
     from providers.email_verification.mock import MockVerificationCodeProvider
@@ -278,30 +467,23 @@ def _build_code_provider(cfg: dict, cli_code: str):
             api_key=_deep_get(cfg, "email_verification.http.api_key", ""),
         )
     if provider == "microsoft":
-        from core.mail_http import MailHttpClient
+        return _build_microsoft_provider(cfg)
+    if provider == "cloud_mail":
+        return _build_cloud_provider(cfg)
+    if provider == "auto":
+        from providers.email_verification.cloud_mail import CloudMailProvider
+        from providers.email_verification.multi_source import MultiSourceCodeProvider
 
-        client = MailHttpClient(
-            base_url=_deep_get(
-                cfg,
-                "email_verification.microsoft.base_url",
-                "https://mail.0222999.xyz",
-            ),
-            api_key=_deep_get(
-                cfg, "email_verification.microsoft.api_key", ""
-            ),
-            timeout=float(_deep_get(cfg, "email_verification.microsoft.timeout", 30)),
-            retries=int(_deep_get(cfg, "email_verification.microsoft.retries", 3)),
-            backoff=float(_deep_get(cfg, "email_verification.microsoft.backoff", 1.0)),
-            impersonate=_deep_get(
-                cfg, "email_verification.microsoft.impersonate", "chrome146"
-            ),
-        )
-        return MicrosoftMailProvider(
-            http_client=client,
-            poll_interval=float(_deep_get(cfg, "email_verification.poll_interval", 5)),
-            subject_filter=bool(
-                _deep_get(cfg, "email_verification.microsoft.subject_filter", True)
-            ),
+        cloud = _build_cloud_provider(cfg)
+        try:
+            ms = _build_microsoft_provider(cfg)
+        except Exception:
+            ms = None
+        return MultiSourceCodeProvider(
+            microsoft=ms,
+            cloud=cloud,
+            cloud_domains=_build_cloud_domains(cfg),
+            pool=pool,
         )
     return MockVerificationCodeProvider(
         manual_code=cli_code or _deep_get(cfg, "email_verification.manual_code", ""),
@@ -327,6 +509,7 @@ def _build_sub2api_uploader(cfg: dict, *, logger=None):
         api_key=api_key,
         timeout=float(_deep_get(cfg, "sub2api.timeout", 60)),
         poll_interval=float(_deep_get(cfg, "sub2api.poll_interval", 5)),
+        proxy=_proxy_of(cfg),
         logger=logger,
     )
 
@@ -361,12 +544,17 @@ def _upload_and_wait(uploader, file_path: str, email: str, cfg: dict, *, logger)
     return result
 
 
-def _write_output(result, output_dir: str) -> str:
+def _write_output(result, output_base: str, *, now=None) -> str:
     """把代理列表导出为 txt 文件，返回文件路径。
+
+    按当天日期落在 ``<output_base>/<MMDD>`` 子目录（如 8/15 -> ``0815``），
+    便于按天归档；返回的路径供 Sub2API 上传使用。
 
     文件名用邮箱前缀区分（原始名简短），内容每行一条原始格式
     ``http://user:pass@ip:port``（与 ProxyScrape 官方导出一致）。
     """
+    day = (_now() if now is None else now).strftime("%m%d")
+    output_dir = os.path.join(output_base, day)
     os.makedirs(output_dir, exist_ok=True)
     email_prefix = result.registration.user.email.split("@")[0]
     path = os.path.join(output_dir, f"{email_prefix}_proxies_http.txt")
@@ -374,6 +562,72 @@ def _write_output(result, output_dir: str) -> str:
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + ("\n" if lines else ""))
     return path
+
+
+def _prune_old_output_dirs(output_base: str, retention_days: int, *, now=None, logger=None) -> int:
+    """删除 output_base 下超过保留天数的日期子目录，返回删除数。
+
+    - 只识别 ``MMDD``（4 位数字）命名的目录，其余目录不动；
+    - 无年份只按天：``MMDD`` 取「今年/去年中离今天最近的日期」，
+      跨年（12 月 → 1 月）时能正确回落到去年；
+    - 判断粒度到天：今天是 8/15、保留 7 天，则 ``0808`` 及更早删除；
+    - ``retention_days`` <= 0 表示不清理（保留全部）。
+    """
+    if retention_days <= 0 or not os.path.isdir(output_base):
+        return 0
+    today = _now() if now is None else now
+    if hasattr(today, "date"):
+        cutoff = today.date() - _DAY * retention_days
+    else:  # 已经传了 date
+        cutoff = today - _DAY * retention_days
+    removed = 0
+    try:
+        names = sorted(os.listdir(output_base))
+    except OSError:
+        return 0
+    for name in names:
+        if len(name) != 4 or not name.isdigit():
+            continue
+        folder_date = _parse_mmdd(name, today)
+        if folder_date is None or folder_date >= cutoff:
+            continue
+        path = os.path.join(output_base, name)
+        if not os.path.isdir(path):
+            continue
+        try:
+            _rmtree(path)
+            removed += 1
+            (logger or get_logger(__name__)).info(
+                "清理超期输出目录 %s（%s 早于 %d 天）", path, name, retention_days
+            )
+        except OSError as e:
+            (logger or get_logger(__name__)).warning(
+                "清理输出目录失败 %s: %s", path, e
+            )
+    return removed
+
+
+def _parse_mmdd(name: str, today) -> object | None:
+    """把 MMDD 解析为 date；出现跨年时正确回落到实际年份。
+
+    - 今年的日期在今天或更早 -> 就是今年（最近 7 天内的目录会命中）；
+    - 今年的日期在今天 *之后*（未来）-> 只可能是去年的同月同日
+      （如 1 月初看到 `1231` 属于去年 12 月 31 日，8 月看到 `1225` 属于
+      去年 12 月 25 日）。
+    """
+    try:
+        month, day = int(name[:2]), int(name[2:])
+        today_date = today.date() if isinstance(today, datetime) else today
+        this_year = today_date.year
+        this_year_date = date(this_year, month, day)
+    except ValueError:
+        return None
+    if this_year_date > today_date:
+        try:
+            return date(this_year - 1, month, day)
+        except ValueError:
+            return None
+    return this_year_date
 
 
 def _print_summary(result) -> None:
@@ -457,22 +711,41 @@ def main(
         file_override=args.proxy_file or "",
         logger=logger,
     )
-    code_provider = _build_code_provider(cfg, args.verify_code)
-    turnstile_provider = _build_turnstile_provider(
-        cfg, args.turnstile_token, proxy_pool=proxy_pool
-    )
-
     email_pool = None
     if not args.email:
         email_pool = _build_email_pool(
             cfg, config_path=args.config, logger=logger
         )
+    # 验证码 provider：auto 模式需要邮箱池做来源路由
+    code_provider = _build_code_provider(cfg, args.verify_code, pool=email_pool)
+
+    # 各邮箱源 provider bundle（供 _acquire_email 拉列表/新建邮箱）
+    providers: dict[str, object] = {"microsoft": None, "cloud": None}
+    provider_mode = _deep_get(cfg, "email_verification.provider", "mock")
+    if email_pool is not None:
+        if provider_mode in ("microsoft", "auto"):
+            try:
+                providers["microsoft"] = _build_microsoft_provider(cfg)
+            except Exception as e:
+                logger.warning("微软邮箱服务配置不可用，跳过: %s", e)
+        if provider_mode in ("cloud_mail", "auto"):
+            try:
+                providers["cloud"] = _build_cloud_provider(cfg)
+            except Exception as e:
+                logger.warning("Cloud Mail 配置不可用，跳过: %s", e)
+    turnstile_provider = _build_turnstile_provider(
+        cfg, args.turnstile_token, proxy_pool=proxy_pool
+    )
+
     sub2api = _build_sub2api_uploader(cfg, logger=logger)
 
     successes = 0
     failures = 0
     failed_emails: list[str] = []
     output_dir = _deep_get(cfg, "output.dir", "output")
+    output_retention_days = int(
+        _deep_get(cfg, "output.retention_days", 7)
+    )
 
     for i in range(1, count + 1):
         logger.info("===== 第 %d/%d 次注册开始 =====", i, count)
@@ -488,6 +761,7 @@ def main(
                 retries=int(_deep_get(cfg, "retries", 3)),
                 backoff=float(_deep_get(cfg, "backoff", 1.0)),
                 proxy_pool=proxy_pool,
+                proxy=_proxy_of(cfg),
                 logger=logger,
             )
 
@@ -497,8 +771,9 @@ def main(
                     email = _acquire_email(
                         cfg,
                         email_pool,
-                        code_provider,
+                        providers,
                         config_path=args.config,
+                        prefix=_deep_get(cfg, "email.prefix", "user"),
                         logger=logger,
                     )
                 else:
@@ -573,10 +848,19 @@ def main(
     )
     if failed_emails:
         logger.info("失败邮箱: %s", ", ".join(failed_emails))
+
+    # 收尾：清理超过保留天数的日期输出目录，只保留最近 N 天账户信息
+    if output_dir:
+        removed = _prune_old_output_dirs(
+            output_dir, output_retention_days, logger=logger
+        )
+        if removed:
+            logger.info("已清理 %d 个超过 %d 天的输出目录", removed, output_retention_days)
+
     return 0 if failures == 0 else 1
 
 
 if __name__ == "__main__":
     # 在这里手动修改注册次数；命令行 --count 可覆盖此值
-    count = 3
+    count = 1
     sys.exit(main(count=count))
