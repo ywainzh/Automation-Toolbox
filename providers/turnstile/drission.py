@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from core.proxy import proxy_server_url
 from core.proxy_bridge import AuthenticatedProxyBridge
 from core.proxy_pool import ProxyPool
 from models.credential import ProxyCredential
@@ -55,6 +56,7 @@ class ManualDrissionTurnstileProvider(TurnstileProvider):
         click_interval: float = 2.0,
         proxy_attempts: int = 3,
         proxy_pool: ProxyPool | None = None,
+        proxy: str = "",
         logger: logging.Logger | None = None,
     ) -> None:
         self.sign_up_url = str(sign_up_url or "").strip()
@@ -79,6 +81,7 @@ class ManualDrissionTurnstileProvider(TurnstileProvider):
         if self.proxy_attempts <= 0:
             raise ValueError("Turnstile 代理尝试次数必须大于 0")
         self.proxy_pool = proxy_pool
+        self.proxy = str(proxy or "").strip()
         self.logger = logger or logging.getLogger(__name__)
 
         self._page: Any | None = None
@@ -182,6 +185,11 @@ class ManualDrissionTurnstileProvider(TurnstileProvider):
         options.set_paths(browser_path=self.browser_path)
         if self._bridge is not None:
             options.set_proxy(self._bridge.url)
+        else:
+            server_url = proxy_server_url(self.proxy)
+            if server_url:
+                options.set_proxy(server_url)
+                self.logger.info("Turnstile Chrome 经默认代理 %s", server_url)
         options.set_argument(
             "--window-size",
             f"{self.window_width},{self.window_height}",

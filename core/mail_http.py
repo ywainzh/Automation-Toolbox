@@ -18,6 +18,8 @@ from typing import Any
 from curl_cffi import requests
 from curl_cffi.requests.exceptions import RequestException
 
+from core.proxy import apply_proxies, resolve_proxies
+
 
 class MailApiError(RuntimeError):
     """邮箱服务请求失败（参数错误 / 网络失败 / 服务端错误）。"""
@@ -47,6 +49,7 @@ class MailHttpClient:
         retries: int = 3,
         backoff: float = 1.0,
         impersonate: str = "chrome146",
+        proxy: str = "",
         logger: logging.Logger | None = None,
     ) -> None:
         if not api_key.strip():
@@ -56,6 +59,7 @@ class MailHttpClient:
         self.timeout = float(timeout)
         self.retries = max(1, int(retries))
         self.backoff = float(backoff)
+        self.proxy = str(proxy or "").strip()
         self.logger = logger or logging.getLogger(__name__)
         self._session = self._build_session(impersonate)
 
@@ -68,7 +72,11 @@ class MailHttpClient:
         last_err: Exception | None = None
         for imp in candidates:
             try:
-                return requests.Session(impersonate=imp)
+                session = requests.Session(impersonate=imp)
+                proxies = resolve_proxies(self.proxy)
+                if proxies:
+                    apply_proxies(session, proxies)
+                return session
             except Exception as e:
                 last_err = e
         raise RuntimeError(f"所有 impersonate 指纹均不可用: {last_err}")

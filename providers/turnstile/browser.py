@@ -21,6 +21,7 @@ import threading
 import time
 from typing import Any
 
+from core.proxy import proxy_server_url
 from core.proxy_pool import ProxyPool
 from models.credential import ProxyCredential
 from providers.base import TurnstileProvider
@@ -57,6 +58,7 @@ class ManualBrowserTurnstileProvider(TurnstileProvider):
         block_nonessential: bool = True,
         proxy_attempts: int = 3,
         proxy_pool: ProxyPool | None = None,
+        proxy: str = "",
         logger: logging.Logger | None = None,
     ) -> None:
         """
@@ -98,6 +100,7 @@ class ManualBrowserTurnstileProvider(TurnstileProvider):
         if self.proxy_attempts <= 0:
             raise ValueError("Turnstile 代理尝试次数必须大于 0")
         self.proxy_pool = proxy_pool
+        self.proxy = str(proxy or "").strip()
         self.logger = logger or logging.getLogger(__name__)
 
         # 使用 Any 避免模块导入时强制加载 Playwright；依赖缺失时在实际调用
@@ -250,6 +253,11 @@ class ManualBrowserTurnstileProvider(TurnstileProvider):
                 "Turnstile 浏览器经代理 %s",
                 self.proxy_pool.safe_label(self._current_proxy),
             )
+        else:
+            server_url = proxy_server_url(self.proxy)
+            if server_url:
+                launch_options["proxy"] = {"server": server_url}
+                self.logger.info("Turnstile 浏览器经默认代理 %s", server_url)
         if self.executable_path:
             launch_options["executable_path"] = self.executable_path
             self.logger.info("使用指定 Chromium: %s", self.executable_path)

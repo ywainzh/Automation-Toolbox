@@ -18,6 +18,8 @@ from curl_cffi import requests
 from curl_cffi.curl import CurlMime
 from curl_cffi.requests.exceptions import RequestException
 
+from core.proxy import apply_proxies, resolve_proxies
+
 # 任务结束状态
 _JOB_TERMINAL = {"completed", "failed"}
 
@@ -36,14 +38,19 @@ class Sub2ApiUploader:
         api_key: str,
         timeout: float = 60.0,
         poll_interval: float = 5.0,
+        proxy: str = "",
         logger: logging.Logger | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.timeout = timeout
         self.poll_interval = poll_interval
+        self.proxy = str(proxy or "").strip()
         self.logger = logger or logging.getLogger(__name__)
         self._session = requests.Session(impersonate="chrome146")
+        proxies = resolve_proxies(self.proxy)
+        if proxies:
+            apply_proxies(self._session, proxies)
         # 隐藏 API 密钥，日志不打印请求头
         self._headers = {"x-api-key": api_key}
 

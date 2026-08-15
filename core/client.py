@@ -18,6 +18,7 @@ from curl_cffi import requests
 from curl_cffi.curl import CurlMime
 from curl_cffi.requests.exceptions import RequestException
 
+from core.proxy import apply_proxies, resolve_proxies
 from core.proxy_pool import ProxyPool
 from models.credential import ProxyCredential
 
@@ -42,6 +43,7 @@ class ApiClient:
         backoff: float = 1.0,
         http_version: str = "",
         proxy_pool: ProxyPool | None = None,
+        proxy: str = "",
         logger: logging.Logger | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
@@ -50,10 +52,11 @@ class ApiClient:
         self.backoff = backoff
         self.http_version = http_version  # "" | "1.1" | "2"；本地测试用 "1.1"
         self.proxy_pool = proxy_pool
+        self.proxy = str(proxy or "").strip()
         self.logger = logger or logging.getLogger(__name__)
         self._token: str | None = None
         self._next_proxy: ProxyCredential | None = None
-        # 构造 Session 时探测可用的指纹值
+        # 构造 Session 时探测可用的指纹值；通过 proxies 参数透传默认代理
         self._session = self._build_session(impersonate)
 
     def _build_session(self, preferred: str) -> requests.Session:
@@ -74,6 +77,9 @@ class ApiClient:
                         "2": CurlHttpVersion.V2_0,
                     }.get(self.http_version)
                 self.logger.info("已启用浏览器指纹 impersonate=%s", imp)
+                proxies = resolve_proxies(self.proxy)
+                if proxies:
+                    apply_proxies(s, proxies)
                 return s
             except Exception as e:  # 指纹不可用，尝试下一个
                 last_err = e

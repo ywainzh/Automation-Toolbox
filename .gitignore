@@ -24,5 +24,8 @@ venv/
 *-main.zip
 *-master.zip
 
+# 本地接口文档导出（含 Cloud Mail 管理凭据，不入库）
+_dump_doc.txt
+
 # 临时文件
 echo_result.txt
