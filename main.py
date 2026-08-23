@@ -330,6 +330,9 @@ def _acquire_email(cfg, pool, providers, *, config_path: str, prefix: str, logge
 def _build_turnstile_provider(cfg: dict, cli_token: str, *, proxy_pool=None):
     """按 config.turnstile.provider 构建 Turnstile 提供者。"""
     from providers.turnstile.browser import ManualBrowserTurnstileProvider
+    from providers.turnstile.camoufox_provider import (
+        ManualCamoufoxTurnstileProvider,
+    )
     from providers.turnstile.drission import ManualDrissionTurnstileProvider
     from providers.turnstile.mock import MockTurnstileProvider
 
@@ -338,6 +341,34 @@ def _build_turnstile_provider(cfg: dict, cli_token: str, *, proxy_pool=None):
         provider = "mock"
     if provider == "browser_manual":
         engine = str(_deep_get(cfg, "turnstile.browser.engine", "drission"))
+        if engine == "camoufox":
+            return ManualCamoufoxTurnstileProvider(
+                sign_up_url=_deep_get(
+                    cfg, "turnstile.browser.sign_up_url",
+                    "https://dashboard.proxyscrape.com/v2/sign-up",
+                ),
+                timeout=float(_deep_get(cfg, "turnstile.browser.timeout", 120)),
+                window_size=_deep_get(
+                    cfg, "turnstile.browser.window_size", "1280,900"
+                ),
+                headless=bool(
+                    _deep_get(cfg, "turnstile.browser.headless", False)
+                ),
+                block_nonessential=bool(
+                    _deep_get(cfg, "turnstile.browser.block_nonessential", True)
+                ),
+                auto_click=bool(
+                    _deep_get(cfg, "turnstile.browser.auto_click", True)
+                ),
+                click_interval=float(
+                    _deep_get(cfg, "turnstile.browser.click_interval", 2.0)
+                ),
+                proxy_attempts=int(
+                    _deep_get(cfg, "turnstile.browser.proxy_attempts", 3)
+                ),
+                proxy_pool=proxy_pool,
+                proxy=_proxy_of(cfg),
+            )
         if engine == "drission":
             return ManualDrissionTurnstileProvider(
                 sign_up_url=_deep_get(

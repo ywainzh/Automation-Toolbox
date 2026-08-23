@@ -8,3 +8,9 @@ playwright>=1.50,<2
 DrissionPage==4.0.5.6
 # 本地上游代理认证桥；仅做 CONNECT/TCP 转发，不进行 HTTPS MITM。
 pproxy==2.7.9
+# Camoufox 反检测 Firefox（Turnstile 默认引擎）。
+# pip 安装后还需下载浏览器引擎（约 934MB，装在系统缓存目录，不入 Git 仓库）：
+#   python -m camoufox fetch
+# 可选 [geoip]：按出口 IP 对齐时区/语言（推荐）：
+#   pip install "camoufox[geoip]"
+camoufox[geoip]>=0.5.4

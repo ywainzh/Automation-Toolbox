@@ -32,8 +32,19 @@ _TOKEN_SELECTOR = 'input[name="cf-turnstile-response"]'
 _POLL_INTERVAL = 0.2
 _BROWSER_RUN_LOCK = threading.Lock()
 
+# Turnstile 复选框在 iframe 内的标准位置：左侧 24px、垂直居中
+# （新版 Turnstile iframe 内无 checkbox DOM，交互区是 canvas/overlay）
+_TS_CLICK_OFFSET_X = 24.0
 # 拟人化输入参数
 _TYPO_PROBABILITY = 0.04  # 每字符打错重输概率
+
+# 出口 IP 信誉黑名单（借鉴 grok-register-panel；CF 对这些住宅 ISP 风控极严）
+_BLOCKED_ASN_NUMS = {5650, 7922}          # Frontier / Comcast
+_BLOCKED_ISP_SUBSTR = (
+    "comcast cable",
+    "comcast ip services",
+    "frontier communications",
+)
 
 
 class DrissionTurnstileLoadError(RuntimeError):
@@ -112,6 +123,15 @@ class ManualDrissionTurnstileProvider(TurnstileProvider):
             self.close()
             self._current_proxy = None
             try:
+                # 出口 IP 信誉预检：命中黑名单直接换代理（计入失败重试）
+                if (
+                    self.proxy_pool is not None
+                    and self._current_proxy is not None
+                ):
+                    blocked, reason = self.check_exit_reputation()
+                    self.logger.info("%s", reason)
+                    if blocked:
+                        raise DrissionTurnstileLoadError(reason)
                 page = self._open_browser()
                 self._prepare_network(page)
                 self._navigate_and_preconnect(page)
@@ -206,6 +226,10 @@ class ManualDrissionTurnstileProvider(TurnstileProvider):
         options.set_argument("--disable-background-networking")
         options.set_argument("--disable-component-update")
         options.set_argument("--disable-sync")
+        # 防 WebRTC 泄漏真实 IP（借鉴 grok-register-panel 的 block_webrtc）
+        options.set_argument(
+            "--enforce-webrtc-ip-permission-check"
+        )
         options.set_pref("translate.enabled", False)
         options.set_load_mode("eager")
         options.set_timeouts(
@@ -221,6 +245,9 @@ class ManualDrissionTurnstileProvider(TurnstileProvider):
             )
         except Exception as exc:
             raise RuntimeError(f"启动 Chrome/DrissionPage 失败: {exc}") from exc
+
+        # 时区/语言与出口 IP 地理位置对齐（CF 会比对 IP 与浏览器时区）
+        self._align_locale_to_exit_ip(self._page)
 
         match = re.search(r"\bChrome/(\d+)", user_agent)
         major = int(match.group(1)) if match else 0
@@ -241,6 +268,104 @@ class ManualDrissionTurnstileProvider(TurnstileProvider):
                 major,
             )
         return self._page
+
+    # ---- 出口 IP 信誉与时区对齐（借鉴 grok-register-panel）----
+
+    def _align_locale_to_exit_ip(self, page) -> None:
+        """让浏览器时区/语言与代理出口 IP 地理位置对齐。
+
+        CF 会比对 IP 归属地与浏览器时区/语言；不一致是强风控信号。
+        通过 CDP Emulation.setTimezoneOverride 与覆盖 navigator.language
+        实现；探测失败时静默跳过，不影响流程。
+        """
+        info = self._exit_ip_info()
+        if not info:
+            return
+        tz = str(info.get("timezone") or "")
+        country = str(info.get("country_code") or "").lower()
+        try:
+            if tz:
+                page.run_cdp("Emulation.setTimezoneOverride", timezoneId=tz)
+            if country and len(country) == 2:
+                page.run_cdp(
+                    "Page.addScriptToEvaluateOnNewDocument",
+                    source=(
+                        "Object.defineProperty(navigator,'language',"
+                        "{get:()=>'%s'});"
+                        "Object.defineProperty(navigator,'languages',"
+                        "{get:()=>['%s']});" % (country, country)
+                    ),
+                )
+            if tz:
+                self.logger.info("已按出口 IP 对齐时区: %s", tz)
+        except Exception as exc:
+            self.logger.debug("时区/语言对齐失败（忽略）: %s", exc)
+
+    @staticmethod
+    def _exit_ip_info() -> dict:
+        """经当前进程代探测出口 IP 并查归属地信息；失败返回空 dict。"""
+        import json
+        import urllib.request
+
+        proxy_url = proxy_server_url(
+            os.environ.get("HTTPS_PROXY") or os.environ.get("HTTP_PROXY") or ""
+        )
+        handlers = []
+        if proxy_url:
+            handlers.append(
+                urllib.request.ProxyHandler(
+                    {"http": proxy_url, "https": proxy_url}
+                )
+            )
+        else:
+            handlers.append(urllib.request.ProxyHandler({}))
+        opener = urllib.request.build_opener(*handlers)
+        for url in (
+            "https://ipwho.is/",       # 返回自带 timezone/country_code
+            "https://ipapi.co/json/",
+        ):
+            try:
+                raw = opener.open(url, timeout=8).read().decode(
+                    "utf-8", errors="replace"
+                )
+                data = json.loads(raw or "{}")
+                if data.get("success") is False or not data.get("ip"):
+                    continue
+                return {
+                    "ip": data.get("ip"),
+                    "timezone": data.get("timezone") or "",
+                    "country_code": data.get("country_code")
+                    or data.get("countryCode")
+                    or "",
+                    "asn": data.get("connection", {}).get("asn"),
+                    "isp": str(
+                        data.get("connection", {}).get("isp")
+                        or data.get("org")
+                        or ""
+                    ).lower(),
+                    "city": data.get("city") or "",
+                }
+            except Exception:
+                continue
+        return {}
+
+    def check_exit_reputation(self) -> tuple[bool, str]:
+        """检查出口 IP 是否命中 ASN/ISP 黑名单，返回 (是否命中, 描述)。"""
+        info = self._exit_ip_info()
+        if not info:
+            return False, "出口 IP 探测失败（跳过黑名单检查）"
+        asn = info.get("asn")
+        try:
+            asn = int(asn)
+        except (TypeError, ValueError):
+            asn = None
+        blob = f"{info.get('isp', '')} {info.get('city', '')}".lower()
+        if asn in _BLOCKED_ASN_NUMS:
+            return True, f"出口 IP 命中黑名单 ASN{asn}: {blob}"
+        for key in _BLOCKED_ISP_SUBSTR:
+            if key in blob:
+                return True, f"出口 IP 命中黑名单 ISP '{key}': {blob}"
+        return False, f"出口 IP 信誉检查通过: {blob or info.get('ip', '?')}"
 
     def _prepare_network(self, page) -> None:
         if self.block_nonessential:
@@ -621,37 +746,96 @@ class ManualDrissionTurnstileProvider(TurnstileProvider):
         self._last_mouse = (int(tx), int(ty))
 
     def _click_turnstile_checkbox(self, page) -> bool:
-        """定位 Turnstile 复选框并拟人化点击。
+        """拟人化点击 Turnstile 复选框（多策略，借鉴 grok-register-panel）。
 
-        定位沿用 Cloudflyer 的 Shadow DOM 穿透逻辑；点击改为：
-        取复选框视口坐标 -> 贝塞尔曲线移动 -> 反应停顿 -> 按下/抬起分离，
-        与真人操作轨迹一致。取不到坐标时降级为原生 ``button.click()``。
+        策略 0（首选）：Shadow DOM 穿透定位复选框 -> 取视口坐标 ->
+        贝塞尔移动 + 按下/抬起分离（保留原 Cloudflyer 路径）。
+
+        策略 1（新增）：新版 Turnstile iframe 内无 checkbox DOM 元素
+        （canvas/overlay 渲染），穿透会找不到目标。改为：取 iframe 元素
+        的 bounding box，点击其**左侧 24px、垂直居中**的标准位置。
+
+        策略 2（兗底）：穿透找到元素但 CDP 点击失败时退回原生 click()。
         """
+        # ---- 策略 0：Shadow DOM 穿透 + 贝塞尔点击 ----
         try:
             button = self._locate_cf_button(page)
-            if button is None:
-                return False
-            try:
-                mx, my = button.rect.viewport_midpoint
-                # 复选框很小，点击点在中心附近小幅随机偏移
-                tx = int(mx + random.uniform(-2.5, 2.5))
-                ty = int(my + random.uniform(-2.0, 2.0))
-                self._bezier_move(page, tx, ty)
-                # 人眼确认目标的反应时间
-                time.sleep(random.uniform(0.15, 0.4))
-                base = dict(x=tx, y=ty, button="left", clickCount=1)
-                page.run_cdp(
-                    "Input.dispatchMouseEvent", type="mousePressed", **base
-                )
-                time.sleep(random.uniform(0.05, 0.12))
-                page.run_cdp(
-                    "Input.dispatchMouseEvent", type="mouseReleased", **base
-                )
-            except Exception:
-                # 坐标/CDP 路径失败时退回原生点击，保证功能不中断
-                button.click()
-            return True
+            if button is not None:
+                clicked = False
+                try:
+                    mx, my = button.rect.viewport_midpoint
+                    tx = int(mx + random.uniform(-2.5, 2.5))
+                    ty = int(my + random.uniform(-2.0, 2.0))
+                    self._bezier_move(page, tx, ty)
+                    time.sleep(random.uniform(0.15, 0.4))
+                    base = dict(x=tx, y=ty, button="left", clickCount=1)
+                    page.run_cdp(
+                        "Input.dispatchMouseEvent",
+                        type="mousePressed",
+                        **base,
+                    )
+                    time.sleep(random.uniform(0.05, 0.12))
+                    page.run_cdp(
+                        "Input.dispatchMouseEvent",
+                        type="mouseReleased",
+                        **base,
+                    )
+                    clicked = True
+                except Exception:
+                    pass
+                if not clicked:
+                    button.click()  # 策略 2 兗底
+                return True
         except Exception:
+            pass
+
+        # ---- 策略 1：iframe bounding box + 左侧 24px 坐标点击 ----
+        return self._click_turnstile_iframe_offset(page)
+
+    def _click_turnstile_iframe_offset(self, page) -> bool:
+        """按 Turnstile iframe 外框坐标点击复选框标准位置。
+
+        checkbox 位于 iframe 左侧 24px、垂直居中处；在中心附近加小幅
+        随机偏移后走贝塞尔轨迹。找不到 iframe 或坐标异常返回 False。
+        """
+        try:
+            iframe_ele = page.ele(
+                'css:iframe[src*="challenges.cloudflare.com"]',
+                timeout=0.5,
+            )
+            if iframe_ele is None:
+                return False
+            rect = iframe_ele.run_js(
+                "return {x: this.getBoundingClientRect().x,"
+                "y: this.getBoundingClientRect().y,"
+                "w: this.getBoundingClientRect().width,"
+                "h: this.getBoundingClientRect().height};"
+            ) or {}
+            w = float(rect.get("w") or 0)
+            h = float(rect.get("h") or 0)
+            if w <= 0 or h <= 0:
+                return False
+            tx = int(
+                float(rect["x"]) + _TS_CLICK_OFFSET_X
+                + random.uniform(-2.0, 2.0)
+            )
+            ty = int(float(rect["y"]) + h / 2 + random.uniform(-2.0, 2.0))
+            self._bezier_move(page, tx, ty)
+            time.sleep(random.uniform(0.15, 0.4))
+            base = dict(x=tx, y=ty, button="left", clickCount=1)
+            page.run_cdp(
+                "Input.dispatchMouseEvent", type="mousePressed", **base
+            )
+            time.sleep(random.uniform(0.05, 0.12))
+            page.run_cdp(
+                "Input.dispatchMouseEvent", type="mouseReleased", **base
+            )
+            self.logger.debug(
+                "已按 iframe 坐标点击 Turnstile (%d, %d)" % (tx, ty)
+            )
+            return True
+        except Exception as exc:
+            self.logger.debug("iframe 坐标点击 Turnstile 失败: %s", exc)
             return False
 
     @staticmethod
