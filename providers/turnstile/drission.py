@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+import random
 import re
 import tempfile
 import threading
@@ -30,6 +31,9 @@ SIGN_UP_URL = "https://dashboard.proxyscrape.com/v2/sign-up"
 _TOKEN_SELECTOR = 'input[name="cf-turnstile-response"]'
 _POLL_INTERVAL = 0.2
 _BROWSER_RUN_LOCK = threading.Lock()
+
+# 拟人化输入参数
+_TYPO_PROBABILITY = 0.04  # 每字符打错重输概率
 
 
 class DrissionTurnstileLoadError(RuntimeError):
@@ -88,6 +92,8 @@ class ManualDrissionTurnstileProvider(TurnstileProvider):
         self._bridge: AuthenticatedProxyBridge | None = None
         self._profile_temp: tempfile.TemporaryDirectory | None = None
         self._current_proxy: ProxyCredential | None = None
+        # 虚拟鼠标当前位置（窗口内坐标），用于拟人化移动轨迹
+        self._last_mouse = (640, 450)
 
     @property
     def current_proxy(self) -> ProxyCredential | None:
@@ -146,6 +152,7 @@ class ManualDrissionTurnstileProvider(TurnstileProvider):
         self._page = None
         self._bridge = None
         self._profile_temp = None
+        self._last_mouse = (640, 450)  # 重置虚拟鼠标位置
         if page is not None:
             try:
                 page.quit(timeout=5, force=True)
@@ -320,12 +327,17 @@ class ManualDrissionTurnstileProvider(TurnstileProvider):
                         timeout=0.1,
                     )
                     if email_input and len(password_inputs) >= 2:
-                        email_input.input(email, clear=True)
-                        password_inputs[0].input(password, clear=True)
-                        password_inputs[1].input(password, clear=True)
+                        # 页面就绪后的"阅读表单"停顿
+                        self._thinking_pause(0.5, 1.4)
+                        # 模拟人工：拟人化点击聚焦 -> 逐字符输入 -> 字段间随机停顿
+                        self._human_type(page, email_input, email)
+                        self._thinking_pause(0.4, 1.0)
+                        self._human_type(page, password_inputs[0], password)
+                        self._thinking_pause(0.4, 1.0)
+                        self._human_type(page, password_inputs[1], password)
                         form_filled = True
                         self.logger.info(
-                            "已预填注册邮箱和两次密码（密码不写入日志）"
+                            "已模拟人工逐字输入注册邮箱和两次密码（密码不写入日志）"
                         )
                 except Exception as exc:
                     self.logger.debug("注册表单尚未可填写: %s", exc)
@@ -401,19 +413,243 @@ class ManualDrissionTurnstileProvider(TurnstileProvider):
             f"{auto_click_attempts} 次）。{hint}。"
         )
 
-    def _click_turnstile_checkbox(self, page) -> bool:
-        """定位 Turnstile 复选框并模拟点击（移植自 Cloudflyer）。
+    def _human_type(self, page, ele, text: str) -> None:
+        """模拟人工输入：拟人化点击聚焦后逐字符发送真实键盘事件。
 
-        Cloudflyer 的 ``locate_cf_button`` 通过 Shadow DOM 穿透定位到
-        iframe 内、shadow root 中的 checkbox ``input``，直接 ``.click()``。
-        复选框校验完成后 token 会自动写入主文档的
-        ``input[name=cf-turnstile-response]``。
+        DrissionPage 自带的 ``ele.input()`` 底层走 CDP ``Input.insertText``，
+        相当于瞬间粘贴整段文本，没有 keydown/keyup 事件序列，容易被风控
+        判定为机器人。这里改用 ``Input.dispatchKeyEvent`` 逐字符触发完整的
+        按键事件：
+        - 字符间隔服从**正态分布**（比均匀分布更接近真实打字节奏）；
+        - 小概率插入"打错 -> 停顿 -> 退格 -> 重输"模式。
+        """
+        # 点击聚焦（带轨迹的拟人化点击）
+        self._human_click_element(page, ele)
+        time.sleep(random.uniform(0.2, 0.5))
+
+        try:
+            from DrissionPage._functions.keys import send_key
+        except ImportError:
+            send_key = None
+
+        if send_key is None:
+            # 老版本 DrissionPage 回退到逐字符 input()
+            for ch in str(text):
+                ele.input(ch)
+                time.sleep(max(0.02, random.gauss(0.09, 0.035)))
+            return
+
+        for round_no in range(1, 3):  # 最多输两遍（第二遍是校验失败重试）
+            for ch in str(text):
+                # 错字重输仅对字母/数字生效，避免特殊字符引发意外按键
+                if (
+                    ch.isalnum()
+                    and ch.islower()
+                    and random.random() < _TYPO_PROBABILITY
+                ):
+                    # 打错一个相邻字符 -> 停顿 -> 退格 -> 重输正确字符
+                    wrong = chr(ord(ch) + random.choice((-1, 1)))
+                    if wrong.isalnum():
+                        try:
+                            send_key(page, 0, wrong)
+                            time.sleep(random.uniform(0.15, 0.45))
+                            self._send_backspace(page)
+                            time.sleep(random.uniform(0.1, 0.25))
+                        except Exception:
+                            pass
+                try:
+                    if ch.isupper():
+                        # 大写字母需带 Shift 修饰符，否则只会输出小写或丢失
+                        send_key(page, 8, ch.lower())
+                    else:
+                        send_key(page, 0, ch)
+                except Exception:
+                    ele.input(ch)
+                # 正态分布键间延迟，截断到合理范围
+                time.sleep(min(0.4, max(0.03, random.gauss(0.09, 0.04))))
+            # 输完校验：字符事件偶尔会因焦点未落在目标框而丢失
+            if self._element_value(ele) == str(text):
+                break
+            self.logger.debug(
+                "拟人化输入校验不一致（第 %d 遍），清空重试", round_no
+            )
+            self._clear_element(page, ele)
+        else:
+            # 两遍都没输对，降级为直接写入保证流程不中断
+            ele.input(str(text), clear=True)
+        # 输入完停顿一下再离开字段，更像真人
+        time.sleep(random.uniform(0.3, 0.8))
+
+    @staticmethod
+    def _element_value(ele) -> str:
+        """读取输入框当前值；取不到返回空串。"""
+        try:
+            return str(ele.run_js("return this.value;") or "")
+        except Exception:
+            return ""
+
+    def _clear_element(self, page, ele) -> None:
+        """清空输入框：优先全选+退格（真实键盘路径），失败用 clear()。"""
+        try:
+            page.run_cdp(
+                "Input.dispatchKeyEvent",
+                type="keyDown",
+                key="a",
+                code="KeyA",
+                windowsVirtualKeyCode=65,
+                nativeVirtualKeyCode=65,
+                modifiers=2,  # Ctrl
+            )
+            page.run_cdp(
+                "Input.dispatchKeyEvent",
+                type="keyUp",
+                key="a",
+                code="KeyA",
+                windowsVirtualKeyCode=65,
+                nativeVirtualKeyCode=65,
+                modifiers=2,
+            )
+            time.sleep(0.05)
+            self._send_backspace(page)
+            return
+        except Exception:
+            pass
+        try:
+            ele.clear()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _thinking_pause(low: float = 0.3, high: float = 1.2) -> None:
+        """操作之间的"思考停顿"，近似对数正态节奏。"""
+        time.sleep(random.uniform(low, high))
+
+    @staticmethod
+    def _send_backspace(page) -> None:
+        """发送原生退格键事件（CDP keyDown/keyUp，keyCode 8）。
+
+        不能用 DrissionPage 的 ``send_key(..., "BACKSPACE")``：它不在该库的
+        按键表里，会走 insertText 分支把字面文本 "BACKSPACE" 插进输入框。
+        """
+        base = dict(
+            key="Backspace",
+            code="Backspace",
+            windowsVirtualKeyCode=8,
+            nativeVirtualKeyCode=8,
+            text="\\b",
+        )
+        page.run_cdp("Input.dispatchKeyEvent", type="keyDown", **base)
+        page.run_cdp("Input.dispatchKeyEvent", type="keyUp", **base)
+
+    def _human_click_element(self, page, ele) -> None:
+        """拟人化点击：贝塞尔曲线移动 -> 反应停顿 -> 按下/抬起分离。
+
+        - 目标点在元素范围内做小幅随机偏移，不固定在正中心；
+        - 轨迹为三次贝塞尔曲线 + ease-in-out 时间重映射 + 微抖动；
+        - 移动结束后先停顿（模拟人眼确认），mousedown 与 mouseup 分开发送。
+        """
+        try:
+            rect = ele.run_js(
+                "return {x: this.getBoundingClientRect().x,"
+                "y: this.getBoundingClientRect().y,"
+                "w: this.getBoundingClientRect().width,"
+                "h: this.getBoundingClientRect().height};"
+            ) or {}
+        except Exception:
+            rect = {}
+        if not rect.get("w"):
+            # 取不到位置时退化为普通点击
+            ele.click()
+            return
+        tx = float(rect["x"]) + float(rect["w"]) * random.uniform(0.3, 0.7)
+        ty = float(rect["y"]) + float(rect["h"]) * random.uniform(0.3, 0.7)
+        self._bezier_move(page, tx, ty)
+        # 人眼确认目标的反应时间
+        time.sleep(random.uniform(0.12, 0.35))
+        try:
+            base = dict(x=tx, y=ty, button="left", clickCount=1)
+            page.run_cdp("Input.dispatchMouseEvent", type="mousePressed", **base)
+            time.sleep(random.uniform(0.04, 0.12))
+            page.run_cdp("Input.dispatchMouseEvent", type="mouseReleased", **base)
+        except Exception:
+            ele.click()
+
+    def _bezier_move(self, page, tx: float, ty: float) -> None:
+        """从当前位置到目标的贝塞尔曲线鼠标移动。
+
+        三次贝塞尔 + 随机控制点 + ease-in-out 时间重映射 + 每采样点微抖动。
+        """
+        sx, sy = self._last_mouse
+        dist = ((tx - sx) ** 2 + (ty - sy) ** 2) ** 0.5
+        steps = max(8, min(40, int(dist / 18)))
+        # 控制点：沿起终点连线方向取 1/3、2/3 处，再垂直方向随机偏移
+        mx, my = (sx + tx) / 2, (sy + ty) / 2
+        nx, ny = -(ty - sy), (tx - sx)  # 垂直方向
+        norm = (nx * nx + ny * ny) ** 0.5 or 1.0
+        bend = min(120.0, dist * random.uniform(0.1, 0.3))
+        c1x = sx + (tx - sx) / 3 + nx / norm * bend * random.uniform(-1, 1)
+        c1y = sy + (ty - sy) / 3 + ny / norm * bend * random.uniform(-1, 1)
+        c2x = mx + (tx - mx) / 2 + nx / norm * bend * random.uniform(-1, 1)
+        c2y = my + (ty - my) / 2 + ny / norm * bend * random.uniform(-1, 1)
+        for i in range(1, steps + 1):
+            t = i / steps
+            u = 1 - t
+            # ease-in-out：先加速后减速
+            te = t * t * (3 - 2 * t)
+            x = (
+                u * u * u * sx + 3 * u * u * te * c1x
+                + 3 * u * te * te * c2x + te * te * te * tx
+            )
+            y = (
+                u * u * u * sy + 3 * u * u * te * c1y
+                + 3 * u * te * te * c2y + te * te * te * ty
+            )
+            x += random.uniform(-1.5, 1.5)
+            y += random.uniform(-1.5, 1.5)
+            try:
+                page.run_cdp(
+                    "Input.dispatchMouseEvent",
+                    type="mouseMoved",
+                    x=int(x),
+                    y=int(y),
+                )
+            except Exception:
+                return
+            # 步间延迟也随速度变化：中间快、两端慢
+            speed = 4 * t * (1 - t)  # 0..1
+            time.sleep(max(0.004, 0.024 * (1 - speed * 0.6)))
+        self._last_mouse = (int(tx), int(ty))
+
+    def _click_turnstile_checkbox(self, page) -> bool:
+        """定位 Turnstile 复选框并拟人化点击。
+
+        定位沿用 Cloudflyer 的 Shadow DOM 穿透逻辑；点击改为：
+        取复选框视口坐标 -> 贝塞尔曲线移动 -> 反应停顿 -> 按下/抬起分离，
+        与真人操作轨迹一致。取不到坐标时降级为原生 ``button.click()``。
         """
         try:
             button = self._locate_cf_button(page)
             if button is None:
                 return False
-            button.click()
+            try:
+                mx, my = button.rect.viewport_midpoint
+                # 复选框很小，点击点在中心附近小幅随机偏移
+                tx = int(mx + random.uniform(-2.5, 2.5))
+                ty = int(my + random.uniform(-2.0, 2.0))
+                self._bezier_move(page, tx, ty)
+                # 人眼确认目标的反应时间
+                time.sleep(random.uniform(0.15, 0.4))
+                base = dict(x=tx, y=ty, button="left", clickCount=1)
+                page.run_cdp(
+                    "Input.dispatchMouseEvent", type="mousePressed", **base
+                )
+                time.sleep(random.uniform(0.05, 0.12))
+                page.run_cdp(
+                    "Input.dispatchMouseEvent", type="mouseReleased", **base
+                )
+            except Exception:
+                # 坐标/CDP 路径失败时退回原生点击，保证功能不中断
+                button.click()
             return True
         except Exception:
             return False

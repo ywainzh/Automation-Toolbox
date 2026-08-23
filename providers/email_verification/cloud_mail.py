@@ -24,7 +24,7 @@ _PAGE_SIZE = 50              # 上游实际每页最多返回 50 条（size 传�
 _LIST_STATUS = -1            # 全部状态
 _LIST_IS_DEL = 0             # 未删除
 _ACCOUNT_KEYS = ("list", "items", "records", "users", "rows")
-_MESSAGE_KEYS = ("messages", "list", "items", "records")
+_MESSAGE_KEYS = ("data", "messages", "list", "items", "records")
 
 
 def _find_list(data: dict, keys: tuple[str, ...]) -> list[dict]:
@@ -168,13 +168,17 @@ class CloudMailProvider(VerificationCodeProvider):
         raw_msgs = _find_list(data, _MESSAGE_KEYS)
         return [
             MailMessage(
-                id=str(m.get("id") or ""),
+                # 上游实际字段：emailId / sendEmail / createTime；
+                # 同时兼容旧映射 id / from / receivedAt
+                id=str(m.get("emailId") or m.get("id") or ""),
                 subject=str(m.get("subject") or ""),
-                from_=str(m.get("from") or ""),
+                from_=str(m.get("sendEmail") or m.get("from") or ""),
                 preview=str(m.get("preview") or ""),
                 content_type=str(m.get("contentType") or "text"),
                 content=str(m.get("content") or ""),
-                received_at=str(m.get("receivedAt") or ""),
+                received_at=str(
+                    m.get("createTime") or m.get("receivedAt") or ""
+                ),
                 is_read=bool(m.get("isRead")),
             )
             for m in raw_msgs

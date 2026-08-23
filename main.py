@@ -140,7 +140,7 @@ def _build_proxy_pool(
 
 
 def _build_email_pool(cfg: dict, *, config_path: str, logger=None):
-    """仅当使用 microsoft / auto 邮箱服务时返回邮箱池；否则返回 None。
+    """仅当使用 microsoft / auto / cloud_mail 邮箱服务时返回邮箱池；否则返回 None。
 
     邮箱池文件路径相对配置文件所在目录展开（同 proxy_pool 的处理方式）。
     auto 模式与微软共用同一个池文件（两种来源混存，source 区分）。
@@ -148,7 +148,7 @@ def _build_email_pool(cfg: dict, *, config_path: str, logger=None):
     from core.email_pool import EmailPool
 
     provider = _deep_get(cfg, "email_verification.provider", "mock")
-    if provider not in ("microsoft", "auto"):
+    if provider not in ("microsoft", "auto", "cloud_mail"):
         return None
 
     raw_path = str(

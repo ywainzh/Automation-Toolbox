@@ -82,8 +82,13 @@ class EmailPool:
             if not self.file_path.is_file():
                 self._loaded = True
                 return
+            raw = self.file_path.read_text(encoding="utf-8").strip()
+            if not raw:
+                # 空文件（0 字节或仅空白）视为空池，不报错
+                self._loaded = True
+                return
             try:
-                data = json.loads(self.file_path.read_text(encoding="utf-8"))
+                data = json.loads(raw)
             except (OSError, ValueError) as exc:
                 raise EmailPoolError(
                     f"无法读取邮箱池文件 {self.file_path}: {exc}"
