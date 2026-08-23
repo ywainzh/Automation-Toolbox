@@ -30,6 +30,15 @@ _IMPERSONATE_CANDIDATES = ("chrome146", "chrome136", "chrome", "chrome116")
 _RETRYABLE_STATUS = {407, 408, 429, 500, 502, 503, 504}
 
 
+class ApiHttpError(RuntimeError):
+    """上游返回非 2xx；保留状态码与完整响应体便于定位。"""
+
+    def __init__(self, message: str, *, status_code: int, body: str = "") -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.body = body
+
+
 class ApiClient:
     """curl_cffi Session 封装：统一指纹、超时、重试、Bearer 注入。"""
 
@@ -190,7 +199,13 @@ class ApiClient:
     def request_json(self, method: str, path: str, **kwargs) -> Any:
         """发请求并解析 JSON 响应。"""
         resp = self.request(method, path, **kwargs)
-        resp.raise_for_status()
+        if not (200 <= resp.status_code < 300):
+            # 保留上游返回的完整错误信息，不吞进 raise_for_status 的裸状态码
+            raise ApiHttpError(
+                f"{method} {path} -> HTTP {resp.status_code}: {resp.text[:500]}",
+                status_code=resp.status_code,
+                body=resp.text,
+            )
         try:
             return resp.json()
         except ValueError as e:
@@ -201,7 +216,12 @@ class ApiClient:
     def request_text(self, method: str, path: str, **kwargs) -> str:
         """发请求并返回纯文本响应体（如代理列表）。"""
         resp = self.request(method, path, **kwargs)
-        resp.raise_for_status()
+        if not (200 <= resp.status_code < 300):
+            raise ApiHttpError(
+                f"{method} {path} -> HTTP {resp.status_code}: {resp.text[:500]}",
+                status_code=resp.status_code,
+                body=resp.text,
+            )
         return resp.text
 
     def close(self) -> None:
