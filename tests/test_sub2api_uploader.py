@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from services.sub2api_uploader import Sub2ApiUploadError, Sub2ApiUploader
+from shared.services.sub2api_uploader import Sub2ApiUploadError, Sub2ApiUploader
 
 
 class FakeResponse:

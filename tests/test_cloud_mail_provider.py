@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from providers.email_verification.cloud_mail import CloudMailProvider, _find_list
+from shared.providers.email_verification.cloud_mail import CloudMailProvider, _find_list
 
 
 class FakeHttpClient:
@@ -106,6 +106,19 @@ class FetchAccountsTests(unittest.TestCase):
 
 
 class WaitForCodeTests(unittest.TestCase):
+    def test_uses_injected_code_extractor(self):
+        client = FakeHttpClient()
+        client.set_messages_seq([{"messages": [msg("Code", "code: 577721")]}])
+        provider = CloudMailProvider(
+            http_client=client,
+            poll_interval=0.1,
+            code_extractor=lambda _messages: "577721",
+        )
+        self.assertEqual(
+            provider.wait_for_code(email="a@0222999.xyz", timeout=5),
+            "577721",
+        )
+
     def test_first_poll_hits(self):
         client = FakeHttpClient()
         client.set_messages_seq([

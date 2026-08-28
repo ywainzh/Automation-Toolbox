@@ -4,7 +4,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from core.proxy import apply_proxies, proxy_server_url, resolve_proxies
+from shared.core.proxy import apply_proxies, proxy_server_url, resolve_proxies
 
 
 class ResolveProxiesTests(unittest.TestCase):

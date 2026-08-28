@@ -29,3 +29,12 @@ _dump_doc.txt
 
 # 临时文件
 echo_result.txt
+
+# 统一控制台
+config.legacy*.yaml
+config.unified.yaml
+data/runtime/
+data/web.db
+captcha_models/
+*.har
+web/__pycache__/

@@ -8,9 +8,9 @@ from unittest.mock import patch
 
 from curl_cffi.requests.exceptions import RequestException
 
-from core.client import ApiClient
-from core.proxy import resolve_proxies
-from core.proxy_pool import ProxyPool
+from shared.core.client import ApiClient
+from shared.core.proxy import resolve_proxies
+from shared.core.proxy_pool import ProxyPool
 
 
 class FakeResponse:

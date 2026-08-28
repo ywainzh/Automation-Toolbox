@@ -3,8 +3,8 @@ from __future__ import annotations
 import time
 import unittest
 
-from core.mail_http import MailAccountNotFoundError, MailApiAuthError
-from providers.email_verification.microsoft import MicrosoftMailProvider
+from apps.proxyscrape.core.mail_http import MailAccountNotFoundError, MailApiAuthError
+from shared.providers.email_verification.microsoft import MicrosoftMailProvider
 
 
 class FakeHttpClient:
@@ -96,6 +96,20 @@ class FetchAccountsTests(unittest.TestCase):
 
 
 class WaitForCodeTests(unittest.TestCase):
+    def test_uses_injected_code_extractor(self):
+        client = FakeHttpClient(
+            messages=[mail("Your verification code", "code: 577721")]
+        )
+        provider = MicrosoftMailProvider(
+            http_client=client,
+            poll_interval=0.1,
+            code_extractor=lambda _messages: "577721",
+        )
+        self.assertEqual(
+            provider.wait_for_code(email="a@outlook.com", timeout=5),
+            "577721",
+        )
+
     def test_first_poll_hits(self):
         client = FakeHttpClient(messages=[mail("Your verification code", "code: 1cf623a317")])
         provider = MicrosoftMailProvider(http_client=client, poll_interval=0.1)

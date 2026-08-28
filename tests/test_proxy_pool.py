@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from core.proxy_pool import ProxyPool, ProxyPoolExpiredError
+from shared.core.proxy_pool import ProxyPool, ProxyPoolExpiredError
 
 
 class ProxyPoolTests(unittest.TestCase):

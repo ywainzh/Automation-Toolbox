@@ -5,8 +5,8 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from core.proxy_pool import ProxyPool
-from providers.turnstile.browser import ManualBrowserTurnstileProvider
+from shared.core.proxy_pool import ProxyPool
+from apps.proxyscrape.providers.turnstile.browser import ManualBrowserTurnstileProvider
 
 
 class FakeContext:

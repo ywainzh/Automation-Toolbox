@@ -1,0 +1,254 @@
+.settings-page-head {
+  margin-bottom: 24px;
+}
+
+.settings-form {
+  gap: 0;
+}
+
+.settings-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  margin-bottom: 14px;
+  padding: 5px;
+  overflow-x: auto;
+  border: 1px solid #e8ebf1;
+  border-radius: 7px;
+  background: #fff;
+  box-shadow: 0 2px 4px rgba(175, 182, 201, .12);
+  scrollbar-width: none;
+}
+
+.settings-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.settings-tab {
+  min-width: 168px;
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #7a8596;
+  cursor: pointer;
+  font: 700 13px "Noto Sans SC", sans-serif;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.settings-tab:hover {
+  background: #f6f7fb;
+  color: #5755dd;
+}
+
+.settings-tab.active {
+  background: #eeefff;
+  color: #5755dd;
+}
+
+.settings-tab:focus-visible {
+  outline: 2px solid #7775eb;
+  outline-offset: 2px;
+}
+
+.settings-tab-mark {
+  color: #a3abba;
+  font: 700 9px Manrope, sans-serif;
+  letter-spacing: .08em;
+}
+
+.settings-tab.active .settings-tab-mark {
+  color: #7775eb;
+}
+
+.settings-surface {
+  padding: 0;
+  overflow: hidden;
+}
+
+.settings-panel[hidden] {
+  display: none;
+}
+
+.settings-group-head h3 {
+  margin: 0;
+  color: #273247;
+  letter-spacing: 0;
+}
+
+.settings-group {
+  padding: 26px 28px;
+  border-bottom: 1px solid #edf0f5;
+}
+
+.settings-group:last-child {
+  border-bottom: 0;
+}
+
+.settings-group-head h3 {
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.settings-group-head {
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.settings-check-controls {
+  min-width: 280px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.settings-check-button {
+  min-width: 72px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 11px;
+  border: 1px solid #dfe3eb;
+  border-radius: 5px;
+  background: #f8f9fc;
+  color: #566176;
+  cursor: pointer;
+  font: 700 12px "Noto Sans SC", sans-serif;
+}
+
+.settings-check-button:hover {
+  border-color: #c8c8f4;
+  background: #f0f0ff;
+  color: #5755dd;
+}
+
+.settings-check-button:focus-visible {
+  outline: 2px solid #7775eb;
+  outline-offset: 2px;
+}
+
+.settings-check-button:disabled {
+  cursor: wait;
+  opacity: .65;
+}
+
+.settings-check-icon {
+  font: 700 16px/1 Manrope, sans-serif;
+}
+
+.settings-check-result {
+  color: #8b96a6;
+  font-size: 12px;
+  text-align: right;
+}
+
+.settings-check-result.is-ok {
+  color: #229b70;
+}
+
+.settings-check-result.is-bad {
+  color: #d95656;
+}
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 20px;
+}
+
+.settings-field.field-wide {
+  grid-column: 1 / -1;
+}
+
+.settings-field input,
+.settings-field textarea {
+  width: 100%;
+  border: 1px solid #e1e5ec;
+  border-radius: 5px;
+  background: #fbfcfe;
+  color: #334155;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.settings-field textarea {
+  min-height: 108px;
+  padding: 10px 11px;
+  resize: vertical;
+}
+
+.settings-field input:focus,
+.settings-field textarea:focus {
+  outline: 2px solid #d9d8ff;
+  border-color: #7775eb;
+  background: #fff;
+}
+
+.settings-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-top: 14px;
+  padding: 12px 0;
+  background: rgba(244, 247, 251, .94);
+  backdrop-filter: blur(8px);
+}
+
+@media (max-width: 620px) {
+  .settings-tabs {
+    margin-right: -16px;
+    padding-right: 16px;
+    border-right: 0;
+    border-radius: 7px 0 0 7px;
+  }
+
+  .settings-tab {
+    min-width: 148px;
+  }
+
+  .settings-group {
+    padding: 20px 18px;
+  }
+
+  .settings-group-head {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .settings-check-controls {
+    min-width: 0;
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .settings-check-result {
+    text-align: left;
+  }
+
+  .settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-actions {
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-tab {
+    scroll-behavior: auto;
+  }
+}

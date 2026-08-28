@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from models.account import Account, RegistrationResult, SubAccount
+from shared.models.account import Account, RegistrationResult, SubAccount
 
 
 def _registration(email: str) -> RegistrationResult:
@@ -121,10 +121,10 @@ output:
     def _run_main(self, *argv: str, count: int | None = None) -> int:
         from unittest.mock import MagicMock
 
-        import main as main_mod
-        from core.client import ApiClient
-        from core.mail_http import MailHttpClient
-        from services.register_flow import RegisterFlow
+        import apps.proxyscrape.main as main_mod
+        from shared.core.client import ApiClient
+        from apps.proxyscrape.core.mail_http import MailHttpClient
+        from apps.proxyscrape.services.register_flow import RegisterFlow
 
         def fake_run(flow_self, *, email, password):
             return MagicMock(
@@ -179,10 +179,10 @@ output:
                 self.assertTrue(e.get("password"))
 
     def test_failure_marks_failed_and_continues(self) -> None:
-        import main as main_mod
-        from core.client import ApiClient
-        from core.mail_http import MailHttpClient
-        from services.register_flow import RegisterFlow
+        import apps.proxyscrape.main as main_mod
+        from shared.core.client import ApiClient
+        from apps.proxyscrape.core.mail_http import MailHttpClient
+        from apps.proxyscrape.services.register_flow import RegisterFlow
 
         calls = {"n": 0}
 
@@ -342,10 +342,10 @@ sub2api:
             return json.load(f)["emails"]
 
     def _run(self, uploader) -> int:
-        import main as main_mod
-        from core.client import ApiClient
-        from core.mail_http import MailHttpClient
-        from services.register_flow import RegisterFlow
+        import apps.proxyscrape.main as main_mod
+        from shared.core.client import ApiClient
+        from apps.proxyscrape.core.mail_http import MailHttpClient
+        from apps.proxyscrape.services.register_flow import RegisterFlow
 
         def fake_run(flow_self, *, email, password):
             from unittest.mock import MagicMock
@@ -363,7 +363,7 @@ sub2api:
             patch.object(MailHttpClient, "_build_session", return_value=FakeSession()),
             patch.object(RegisterFlow, "run", autospec=True, side_effect=fake_run),
             patch.object(main_mod.time, "sleep", return_value=None),
-            patch("main._build_sub2api_uploader", return_value=uploader),
+            patch("apps.proxyscrape.main._build_sub2api_uploader", return_value=uploader),
         ):
             return main_mod.main(
                 ["--config", str(self.cfg), "--turnstile-token", "t", "--verify-code", "c"]

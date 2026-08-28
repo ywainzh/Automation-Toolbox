@@ -1,0 +1,49 @@
+id: bitdeer
+name: Bitdeer
+title: Bitdeer 自动注册
+description: 自动创建 Cloud Mail 邮箱、浏览器发码并调用 Bitdeer API 注册。
+entrypoint: run_bitdeer.py
+fields:
+  - name: count
+    label: 注册数量
+    type: integer
+    default: 1
+    min: 1
+    preference_path: apps.bitdeer.defaults.count
+    flag: --count
+  - name: concurrency
+    label: 注册并发数
+    type: integer
+    default: 3
+    min: 1
+    preference_path: apps.bitdeer.defaults.concurrency
+    flag: --concurrency
+  - name: llm_concurrency
+    label: 最大 LLM 并发
+    type: integer
+    default: 2
+    min: 1
+    preference_path: apps.bitdeer.defaults.llm_concurrency
+    flag: --llm-concurrency
+  - name: password
+    label: 指定密码（可选）
+    type: password
+    default: ""
+  - name: allow_shared_egress
+    label: 允许共享出口
+    type: boolean
+    default: false
+    preference_path: apps.bitdeer.run_preferences.allow_shared_egress
+    flag: --allow-shared-egress
+  - name: import_sub2api
+    label: 导入到 Sub2API
+    type: boolean
+    default: true
+    preference_path: apps.bitdeer.sub2api_account.enabled
+    flag: --import-sub2api
+    false_flag: --no-import-sub2api
+    requires_config:
+      - path: common.sub2api.base_url
+        label: Sub2API 地址
+      - path: common.sub2api.api_key
+        label: Sub2API 管理密钥

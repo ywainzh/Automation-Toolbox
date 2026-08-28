@@ -1,109 +1,108 @@
-# ProxyScrape 自动注册脚本配置模板
-# 复制为 config.yaml 后按需修改；config.yaml 不入库
+# 统一自动化控制台配置模板（复制为 config.yaml 后修改；config.yaml 不入库）
+server:
+  host: 127.0.0.1
+  port: 8000
+  python: ""                    # 可选，默认使用当前 Python；例如 venv/Scripts/python.exe
 
-base_url: https://dashboard.proxyscrape.com/v2
-impersonate: chrome146      # 浏览器指纹；curl_cffi 支持的 chrome 版本（如 chrome136/chrome146）
-timeout: 60                 # 单次请求超时（秒）；网络慢可调大
-retries: 3                  # 网络异常/5xx 重试次数
-backoff: 1.0                # 重试指数退避基数（秒）
+common:
+  impersonate: chrome146
+  timeout: 60
+  retries: 3
+  backoff: 1.0
+  proxy: ""
 
-# 本机默认本地代理（如 Clash / V2Ray 的 HTTP 代理端口）。
-# 留空 = 不使用默认代理（节点池也未启用时走直连）。
-# 填写示例：http://127.0.0.1:7897
-proxy: ""
+  proxy_pool:
+    enabled: false
+    file: "data/proxies.txt"
+    validity_days: 7
+    created_at: ""
+    expires_at: ""
+    max_failures: 2
+    cooldown_seconds: 60
 
-# 节点池（可选）：启用时优先于上方默认代理。支持多行不同格式代理：
-#   http://user:password@host:port
-#   host:port
-proxy_pool:
-  enabled: false            # true=用代理文件里的节点池；false=回退默认代理
-  file: "proxies.txt"       # 相对路径以本配置文件所在目录为基准
-  validity_days: 7          # 整个代理文件的有效期
-  created_at: ""            # 留空=使用代理文件最后修改时间；也可填 ISO-8601 时间
-  expires_at: ""            # 可选的明确截止时间；填写后优先于 validity_days
-  max_failures: 2           # 单条代理连续失败多少次后进入冷却
-  cooldown_seconds: 60      # 冷却后自动放回池中；0=本次运行永久移除
+  email_verification:
+    poll_interval: 5
+    timeout: 180
+    cloud_mail:
+      api_base_url: ""
+      admin_email: ""
+      admin_password: ""
+      available_domains: []
+      timeout: 30
+      retries: 3
+      backoff: 1.0
+      impersonate: chrome146
+      login_cooldown: 5.0
 
-email:
-  prefix: dylan             # 自动生成邮箱: {prefix}{随机数}@{domain}
-  domain: "0222999.xyz"
-
-password:
-  min_length: 16
-  include_special: true
-
-turnstile:
-  provider: browser_manual   # mock | browser_manual
-  manual_token: ""          # mock：浏览器解出的真实 token（也可用 --turnstile-token 覆盖）
-  browser:
-    engine: drission         # drission（Cloudflyer 方式自动点击） | playwright（人工）
-    sign_up_url: https://dashboard.proxyscrape.com/v2/sign-up
-    headless: false         # playwright 引擎人工验证仅支持 false
-    timeout: 120            # 页面加载后等待组件和验证的总超时（秒）
-    window_size: "1280,900"
-    user_data_dir: ""       # playwright 引擎的专用 Chromium 数据目录
-    # drission 引擎：系统 Chrome 路径（已验证 Chrome 151 + 本机直连可用）
-    executable_path: "C:/Program Files/Google/Chrome/Application/chrome.exe"
-    minimum_browser_major: 150 # drission 引擎强制要求的 Chrome 主版本下限
-    block_nonessential: true # 仅屏蔽旗帜/统计/广告资源，不拦截或改写 Turnstile
-    auto_click: true         # drission 引擎：自动点击“我是人类”复选框
-    click_interval: 2.0      # 自动点击重试间隔（秒）
-    proxy_attempts: 3       # 组件加载失败时串行换代理；不是并发数
-
-email_verification:
-  provider: mock            # mock | http | microsoft | cloud_mail | auto
-                            #   auto：微软邮箱优先，用尽后自动切换 Cloud Mail 列表/新建
-  manual_code: ""           # mock：已收到的验证码（也可用 --verify-code 覆盖）
-  code_file: ""             # mock 备选：轮询该文件内容作为验证码
-  poll_interval: 5          # 查询验证码轮询间隔（秒）；邮件发得慢会多次查询
-  timeout: 180              # 等待验证码超时（秒）
-  http:
-    url: ""                 # 邮箱服务地址（待接入）
+  sub2api:
+    base_url: "https://sub2api.zyspeed.xyz"
     api_key: ""
-  microsoft:
-    base_url: https://mail.0222999.xyz
-    api_key: ""             # 微软邮箱服务开放接口 Key（填真实值；不入库请改用环境变量）
-    timeout: 30             # 单次 HTTP 请求超时（秒）
-    retries: 3              # 5xx/429 重试次数
-    backoff: 1.0            # 重试指数退避基数（秒）
-    impersonate: chrome146  # 邮箱服务请求的浏览器指纹
-    pool_file: data/email_pool.json   # 邮箱池文件（相对 config 目录）
-    fetch_on_start: true    # 首次运行/池为空时全量拉取邮箱
-    min_unused: 20          # 未用邮箱低于此数时自动重新拉取合并
-    force_refresh: false    # 每次启动强制全量刷新（调试用）
-    max_failures: 2         # 单邮箱注册失败多少次后永久跳过
-    subject_filter: true    # 只从主题含验证码关键词的邮件提取
-  cloud_mail:
-    api_base_url: ""        # Cloud Mail 上游 API 地址（必填，如 http://yahooooo.cc.cd）
-    admin_email: ""         # Cloud Mail 管理员邮箱（真实值仅本机 config.yaml）
-    admin_password: ""      # Cloud Mail 管理员密码（真实值仅本机 config.yaml）
-    available_domains: []   # 可用域名列表；新建邮箱时取第一个
-    timeout: 30             # 单次 HTTP 请求超时（秒）
-    retries: 3              # 5xx/429 重试次数
-    backoff: 1.0            # 重试指数退避基数（秒）
-    impersonate: chrome146  # 邮箱服务请求的浏览器指纹
-    login_cooldown: 5.0     # 新 token 登录后的生效等待（秒）；上游 token 需数秒才生效
-    pool_file: data/email_pool.json   # 与微软共用同一邮箱池（source 区分）
-    fetch_on_start: true    # 首次运行/该来源池为空时全量拉取列表
-    min_unused: 20          # 未用邮箱低于此数时重新拉取合并
-    force_refresh: false    # 每次启动强制全量刷新（调试用）
-    max_failures: 2         # 单邮箱注册失败多少次后永久跳过
+    timeout: 60
+    poll_interval: 5
+    poll_timeout: 900
+    expires_in_days: 7
 
-flow:
-  reset_code_if_needed: true   # 注册后先调 reset-verification-code 触发重发邮件
+  tasks:
+    max_global_running: 1
 
-output:
-  dir: output               # 结果落盘目录（可选）；按日期写子目录，如 output/0815/
-  retention_days: 7         # 保留最近 N 天；每次运行收尾时删除超期日期目录
+apps:
+  proxyscrape:
+    run_preferences:
+      save_sub2api: true
+    email:
+      prefix: user
+      domain: ""
+    password:
+      min_length: 16
+      include_special: true
+    turnstile:
+      provider: browser_manual
+      manual_token: ""
+      browser:
+        engine: drission
+        headless: false
+        timeout: 120
+        window_size: "1280,900"
+        user_data_dir: ""
+        executable_path: "C:/Program Files/Google/Chrome/Application/chrome.exe"
+        minimum_browser_major: 150
+        block_nonessential: true
+        auto_click: true
+        click_interval: 2.0
+        proxy_attempts: 3
+    flow:
+      reset_code_if_needed: true
+    output:
+      dir: output
+      retention_days: 7
 
-# Sub2API 生产节点自动上传：注册成功导出节点文件后上传，并轮询导入任务。
-# api_key 为生产管理员密钥，仅限本机，勿提交/勿写入日志。
-sub2api:
-  enabled: false            # 是否在注册成功后上传节点文件
-  base_url: https://sub2api.zyspeed.xyz
-  api_key: ""               # 生产管理员密钥（必填，见私密接口文档）
-  timeout: 60               # 单次 HTTP 请求超时（秒）
-  poll_interval: 5          # 查询导入任务轮询间隔（秒）
-  poll_timeout: 900         # 等待导入任务结束的最长秒数（0=无限等待）
-  expires_in_days: 7        # 有效天数；这批 IP 只有 7 天有效期，默认 7
-
+  bitdeer:
+    password:
+      min_length: 16
+      include_special: true
+    browser:
+      executable_path: "C:/Program Files/Google/Chrome/Application/chrome.exe"
+      timeout: 180
+      window_size: "1280,900"
+      auto_fill: true
+    llm:
+      api_base: ""
+      api_key: ""
+      model: "Qwen/Qwen3-VL-235B-A22B-Instruct"
+    captcha:
+      solve_timeout: 90
+      challenge_freshness_timeout: 70
+      cv_first: false
+    output:
+      dir: output
+    flow:
+      referral_id: ""
+    sub2api_account:
+      enabled: true
+      group_name: bitdeer
+      concurrency: 10
+      account_name_prefix: ""
+    defaults:
+      count: 1
+      concurrency: 3
+      llm_concurrency: 2

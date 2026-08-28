@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from core.cloud_mail_http import (
+from shared.core.cloud_mail_http import (
     CloudMailAuthError,
     CloudMailHttpClient,
     _extract_business,
@@ -222,7 +222,7 @@ class ResponseParsingTests(unittest.TestCase):
             [login_resp(), FakeResponse(json_data={"code": "500", "msg": "boom"})]
         )
         client = make_client(session)
-        from core.cloud_mail_http import CloudMailApiError
+        from shared.core.cloud_mail_http import CloudMailApiError
 
         with self.assertRaises(CloudMailApiError):
             client.request_json("GET", "/api/user/list", use_admin=True)

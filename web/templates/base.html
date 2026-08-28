@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{% block title %}自动化控制台{% endblock %}</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/layout.css"><link rel="stylesheet" href="/static/task.css"><link rel="stylesheet" href="/static/settings.css">{% block head %}{% endblock %}</head>
+<body><div class="shell"><aside class="sidebar"><a class="brand" href="/" data-spa-link><span class="brand-mark">A</span><span>自动化控制台</span></a><div class="nav-label">工作区</div><nav class="nav-list"><a class="nav-link {% if request.url.path == '/' %}active{% endif %}" href="/" data-spa-link>⌂ <span>控制台</span></a><a class="nav-link {% if '/proxyscrape' in request.url.path %}active{% endif %}" href="/tasks/proxyscrape" data-spa-link>↗ <span>ProxyScrape</span></a><a class="nav-link {% if '/bitdeer' in request.url.path %}active{% endif %}" href="/tasks/bitdeer" data-spa-link>◈ <span>Bitdeer</span></a></nav><div class="nav-label nav-label-bottom">系统</div><nav class="nav-list"><a class="nav-link {% if request.url.path == '/settings' %}active{% endif %}" href="/settings" data-spa-link>⚙ <span>设置</span></a></nav><div class="sidebar-foot"><span class="dot dot-green"></span>仅本机运行</div></aside><main class="main-area"><header class="topbar"><div><span class="eyebrow">AUTOMATION WORKSPACE</span><span class="topbar-title">任务运行中心</span></div><div class="topbar-meta">本地环境 · <span id="route-path">{{ request.url.path }}</span></div></header><div class="content" id="page-content">{% block content %}{% endblock %}</div></main></div>
+<script>
+(() => {
+  let navigationToken = 0;
+  const content = document.getElementById('page-content');
+  const routePath = document.getElementById('route-path');
+  const setActive = (path) => document.querySelectorAll('[data-spa-link]').forEach((link) => {
+    const href = new URL(link.href).pathname;
+    link.classList.toggle('active', href === '/' ? path === '/' : path.startsWith(href));
+  });
+  const runPageScripts = () => {
+    content.querySelectorAll('script').forEach((source) => {
+      const script = document.createElement('script');
+      if (source.src) script.src = source.src;
+      else script.textContent = source.textContent;
+      document.body.appendChild(script);
+      source.remove();
+    });
+    document.dispatchEvent(new CustomEvent('page:loaded'));
+  };
+  const navigate = async (url, replace = false) => {
+    const token = ++navigationToken;
+    document.dispatchEvent(new Event('page:beforeunload'));
+    try {
+      const response = await fetch(url, {headers: {'X-Requested-With': 'spa'}});
+      if (!response.ok) throw new Error('navigation failed');
+      const html = await response.text();
+      if (token !== navigationToken) return;
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const next = doc.getElementById('page-content');
+      if (!next) { window.location.href = url; return; }
+      content.replaceChildren(...next.childNodes);
+      document.title = doc.title;
+      routePath.textContent = new URL(url, location.origin).pathname;
+      setActive(routePath.textContent);
+      if (replace) history.replaceState({}, '', url);
+      else history.pushState({}, '', url);
+      runPageScripts();
+    } catch (_) {
+      window.location.href = url;
+    }
+  };
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest('a[data-spa-link], #page-content a[href^="/"]');
+    if (!link || link.target === '_blank' || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const target = new URL(link.href, location.href);
+    if (target.origin !== location.origin || target.pathname.startsWith('/api/')) return;
+    event.preventDefault();
+    navigate(target.href);
+  });
+  window.addEventListener('popstate', () => navigate(location.href, true));
+  document.addEventListener('page:loaded', () => setActive(location.pathname));
+  runPageScripts();
+})();
+</script></body></html>

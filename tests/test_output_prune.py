@@ -6,7 +6,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 import main as main_mod
-from models.account import Account, RegistrationResult, SubAccount
+from shared.models.account import Account, RegistrationResult, SubAccount
 
 
 def _registration(email: str) -> RegistrationResult:

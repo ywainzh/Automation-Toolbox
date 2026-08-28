@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import main as main_mod
-from models.account import Account, RegistrationResult, SubAccount
+import apps.proxyscrape.main as main_mod
+from shared.models.account import Account, RegistrationResult, SubAccount
 
 
 def _registration(email: str) -> RegistrationResult:
@@ -52,7 +52,7 @@ class FakeCloudProvider:
     """可编程 Cloud 提供者：拉列表 + 新建邮箱。"""
 
     def __init__(self, accounts=None):
-        from models.mail import EmailAccount
+        from shared.models.mail import EmailAccount
 
         self.accounts = accounts or []
         self.created: list[str] = []
@@ -64,7 +64,7 @@ class FakeCloudProvider:
     def create_account(self, local_part, domain):
         if self.fail_create:
             raise RuntimeError("Cloud 新建失败")
-        from models.mail import EmailAccount
+        from shared.models.mail import EmailAccount
 
         email = f"{local_part}@{domain}"
         self.created.append(email)
@@ -158,7 +158,7 @@ class AcquireEmailTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def _make_pool(self):
-        from core.email_pool import EmailPool
+        from apps.proxyscrape.core.email_pool import EmailPool
 
         pool = EmailPool(self.pool_file, max_failures=2)
         return pool
@@ -169,6 +169,21 @@ class AcquireEmailTests(unittest.TestCase):
             config_path=str(self.cfg), prefix="dylan",
             logger=MagicMock(spec=["info", "warning", "debug", "error"]),
         )
+
+    def test_new_runtime_path_creates_cloud_email_every_time(self):
+        cloud = FakeCloudProvider([])
+        cfg = main_mod._load_config(str(self.cfg))
+        logger = MagicMock(spec=["info", "warning"])
+
+        first = main_mod._create_cloud_email(
+            cfg, cloud, prefix="dylan", logger=logger
+        )
+        second = main_mod._create_cloud_email(
+            cfg, cloud, prefix="dylan", logger=logger
+        )
+
+        self.assertEqual(cloud.created, [first, second])
+        self.assertEqual(len(cloud.created), 2)
 
     def test_microsoft_preferred_then_cloud_new(self):
         """count=1：微软池空，Cloud 列表有邮箱 -> 用 Cloud；用完新建。"""
@@ -213,7 +228,7 @@ class AcquireEmailTests(unittest.TestCase):
     def test_cloud_list_refresh_on_start_when_empty(self):
         """fetch_on_start + 该 source 无记录 -> 调用 fetch_accounts 填充。"""
         cfg = _make_cfg(self.root, self.pool_file, provider="microsoft")
-        from models.mail import EmailAccount
+        from shared.models.mail import EmailAccount
 
         # 覆写使用 fetch_on_start: true 的配置
         cfg.write_text(cfg.read_text(encoding="utf-8").replace(
@@ -231,6 +246,26 @@ class AcquireEmailTests(unittest.TestCase):
         self.assertEqual(email, "f1@0222999.xyz")
         self.assertEqual(pool.source_of(email), "cloud_mail")
 
+    def test_microsoft_list_failure_falls_back_to_cloud(self):
+        """微软列表接口异常时，Cloud Mail 仍可提供列表邮箱。"""
+        _write_pool(self.pool_file, [])
+        pool = self._make_pool()
+
+        class BrokenMicrosoft:
+            def fetch_accounts(self):
+                raise RuntimeError("microsoft unavailable")
+
+        cloud = FakeCloudProvider([
+            type("A", (), {"email": "fallback@0222999.xyz", "primary_account": "fallback@0222999.xyz"})()
+        ])
+        providers = {"microsoft": BrokenMicrosoft(), "cloud": cloud}
+        cfg = _make_cfg(self.root, self.pool_file, provider="auto")
+        self.cfg = cfg
+
+        email = self._acquire(pool, providers)
+        self.assertEqual(email, "fallback@0222999.xyz")
+        self.assertEqual(pool.source_of(email), "cloud_mail")
+
 
 class MainAutoIntegrationTests(unittest.TestCase):
     """provider=auto 时 main() 全链路：池取用、注册、标记。"""
@@ -243,11 +278,11 @@ class MainAutoIntegrationTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_auto_uses_pool_and_marks_used(self):
-        from api.account import AccountApi
-        from api.auth import AuthApi
-        from core.client import ApiClient
-        from core.mail_http import MailHttpClient
-        from services.register_flow import RegisterFlow
+        from apps.proxyscrape.api.account import AccountApi
+        from apps.proxyscrape.api.auth import AuthApi
+        from shared.core.client import ApiClient
+        from apps.proxyscrape.core.mail_http import MailHttpClient
+        from apps.proxyscrape.services.register_flow import RegisterFlow
 
         pool_file = self.root / "email_pool.json"
         cfg = _make_cfg(self.root, pool_file, provider="auto")
@@ -261,8 +296,8 @@ class MainAutoIntegrationTests(unittest.TestCase):
             patch.object(RegisterFlow, "run", autospec=True,
                          side_effect=lambda flow_self, *, email, password: _result(email)),
             patch.object(main_mod.time, "sleep", return_value=None),
-            patch("main._build_cloud_provider", return_value=cloud),
-            patch("main._build_microsoft_provider",
+            patch("apps.proxyscrape.main._build_cloud_provider", return_value=cloud),
+            patch("apps.proxyscrape.main._build_microsoft_provider",
                   return_value=FakeCloudProvider([])),
         ):
             code = main_mod.main(

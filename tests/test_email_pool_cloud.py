@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from core.email_pool import EmailPool, EmailPoolEmptyError
-from models.mail import EmailAccount
+from apps.proxyscrape.core.email_pool import EmailPool, EmailPoolEmptyError
+from shared.models.mail import EmailAccount
 
 
 def account(email, primary="", source=None):

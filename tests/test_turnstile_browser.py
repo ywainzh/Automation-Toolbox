@@ -6,12 +6,12 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
-from providers.turnstile.browser import (
+from apps.proxyscrape.providers.turnstile.browser import (
     ManualBrowserTurnstileProvider,
     TurnstilePageLoadError,
 )
-from providers.turnstile.mock import MockTurnstileProvider
-from providers.turnstile.network import (
+from apps.proxyscrape.providers.turnstile.mock import MockTurnstileProvider
+from apps.proxyscrape.providers.turnstile.network import (
     NONESSENTIAL_URL_PATTERNS,
     TurnstileNetworkMonitor,
     apply_nonessential_blocking,

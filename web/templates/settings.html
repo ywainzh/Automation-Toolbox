@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% block title %}设置 · 自动化控制台{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/settings.css">{% endblock %}
+{% block content %}
+<div class="page-head settings-page-head">
+  <div>
+    <div class="eyebrow">SYSTEM SETTINGS</div>
+    <h1>运行设置</h1>
+  </div>
+  <span class="live-chip"><span class="dot dot-green"></span>本地保存</span>
+</div>
+
+{% if saved %}<p class="flash ok">设置已保存，新的任务将立即使用最新配置。</p>{% endif %}
+{% if error %}<p class="flash bad">{{ error }}</p>{% endif %}
+
+<form method="post" action="/settings/save" class="settings-form" autocomplete="off">
+  <nav class="settings-tabs" aria-label="设置分类" role="tablist">
+    {% for section in sections %}
+    <button
+      type="button"
+      class="settings-tab {% if loop.first %}active{% endif %}"
+      id="settings-tab-{{ section.id }}"
+      data-settings-tab="{{ section.id }}"
+      aria-controls="settings-panel-{{ section.id }}"
+      aria-selected="{{ 'true' if loop.first else 'false' }}"
+      role="tab"
+    >
+      <span class="settings-tab-mark">{{ 'COMMON' if section.id == 'general' else 'MAIL' }}</span>
+      <span>{{ section.label }}</span>
+    </button>
+    {% endfor %}
+  </nav>
+
+  <section class="panel settings-surface">
+    {% for section in sections %}
+    <div
+      class="settings-panel {% if loop.first %}active{% endif %}"
+      id="settings-panel-{{ section.id }}"
+      data-settings-panel="{{ section.id }}"
+      aria-labelledby="settings-tab-{{ section.id }}"
+      role="tabpanel"
+      {% if not loop.first %}hidden{% endif %}
+    >
+      {% for group in section.groups %}
+      <section class="settings-group">
+        <header class="settings-group-head">
+          <h3>{{ group.title }}</h3>
+          {% if group.check %}
+          <div class="settings-check-controls">
+            <span class="settings-check-result" data-check-result aria-live="polite"></span>
+            <button class="settings-check-button" type="button" data-service-check="{{ group.check }}">
+              <span class="settings-check-icon" aria-hidden="true">↻</span>
+              <span data-check-label>检测</span>
+            </button>
+          </div>
+          {% endif %}
+        </header>
+        <div class="settings-grid">
+          {% for field in group.fields %}
+          <label class="field settings-field {% if field.wide %}field-wide{% endif %}">
+            <span>{{ field.label }}</span>
+            {% if field.type == 'string_list' %}
+            <textarea
+              name="{{ field.path }}"
+              rows="4"
+              placeholder="{{ field.placeholder or '' }}"
+              spellcheck="false"
+            >{{ format_config_value(cfg, field) }}</textarea>
+            {% else %}
+            <input
+              type="{{ 'password' if field.type == 'password' else ('number' if field.type == 'integer' else 'text') }}"
+              name="{{ field.path }}"
+              value="{{ format_config_value(cfg, field) }}"
+              placeholder="{{ field.placeholder or '' }}"
+              {% if field.type == 'password' %}autocomplete="new-password"{% endif %}
+              {% if field.min is defined %}min="{{ field.min }}"{% endif %}
+              {% if field.max is defined %}max="{{ field.max }}"{% endif %}
+            >
+            {% endif %}
+          </label>
+          {% endfor %}
+        </div>
+      </section>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </section>
+
+  <div class="form-actions settings-actions">
+    <button class="button button-primary" type="submit">保存设置</button>
+    <a class="button button-ghost" href="/">返回控制台</a>
+  </div>
+</form>
+
+<script>
+(() => {
+  const tabs = [...document.querySelectorAll('[data-settings-tab]')];
+  const panels = [...document.querySelectorAll('[data-settings-panel]')];
+
+  function activate(id) {
+    tabs.forEach((tab) => {
+      const active = tab.dataset.settingsTab === id;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-selected', String(active));
+    });
+    panels.forEach((panel) => {
+      const active = panel.dataset.settingsPanel === id;
+      panel.classList.toggle('active', active);
+      panel.hidden = !active;
+    });
+  }
+
+  tabs.forEach((tab) => tab.addEventListener('click', () => activate(tab.dataset.settingsTab)));
+
+  const checkButtons = [...document.querySelectorAll('[data-service-check]')];
+  checkButtons.forEach((button) => button.addEventListener('click', async () => {
+    const group = button.closest('.settings-group');
+    const result = group.querySelector('[data-check-result]');
+    const label = button.querySelector('[data-check-label]');
+    const values = {};
+    group.querySelectorAll('[name]').forEach((field) => {
+      values[field.name] = field.value;
+    });
+
+    button.disabled = true;
+    label.textContent = '检测中';
+    result.className = 'settings-check-result checking';
+    result.textContent = '正在连接服务';
+
+    try {
+      const response = await fetch(`/api/settings/test/${encodeURIComponent(button.dataset.serviceCheck)}`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(values),
+      });
+      const data = await response.json();
+      const ok = response.ok && data.ok === true;
+      result.className = `settings-check-result ${ok ? 'is-ok' : 'is-bad'}`;
+      result.textContent = data.message || data.detail || (ok ? '连接正常' : '检测失败');
+    } catch (error) {
+      result.className = 'settings-check-result is-bad';
+      result.textContent = '检测请求失败，请确认本地服务正在运行';
+    } finally {
+      button.disabled = false;
+      label.textContent = '检测';
+    }
+  }));
+})();
+</script>
+{% endblock %}

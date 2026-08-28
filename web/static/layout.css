@@ -1,0 +1,18 @@
+.main-area {
+  width: calc(100% - 244px);
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .main-area {
+    width: calc(100% - 74px);
+  }
+
+  .nav-link {
+    font-size: 18px;
+  }
+
+  .nav-link span {
+    display: none;
+  }
+}

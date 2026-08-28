@@ -1,0 +1,237 @@
+{% extends "base.html" %}
+{% block title %}{{ app.title }} · 自动化控制台{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/task.css">{% endblock %}
+{% block content %}
+<div class="page-head task-page-head">
+  <div>
+    <div class="eyebrow">TASK / {{ app.id|upper }}</div>
+    <h1>{{ app.title }}</h1>
+    <p>{{ app.description }}</p>
+  </div>
+  <span class="live-chip"><span class="dot dot-green"></span>可启动</span>
+</div>
+
+<section class="panel task-run-panel">
+  <form id="run-form" data-app="{{ app.id }}" autocomplete="off">
+    <div class="task-fields">
+      {% for field in app.fields %}
+      <label class="field task-field {% if field.type == 'boolean' %}field-check task-field-check{% endif %}">
+        <span>{{ field.label }}{% if field.required %}<em>*</em>{% endif %}</span>
+        {% if field.type == 'boolean' %}
+        <input type="checkbox" name="task-field-{{ loop.index }}" data-field-name="{{ field.name }}" {% if field.preference_path %}data-persist-preference{% endif %} {% if field.default %}checked{% endif %}>
+        {% else %}
+        <input
+          type="{{ 'number' if field.type in ['number','integer'] else ('password' if field.type == 'password' else 'text') }}"
+          name="task-field-{{ loop.index }}"
+          data-field-name="{{ field.name }}"
+          {% if field.preference_path %}data-persist-preference{% endif %}
+          value="{{ '' if field.name in ['email', 'password'] else field.default }}"
+          {% if field.name in ['email', 'password'] %}data-optional-credential autocomplete="{{ 'new-password' if field.type == 'password' else 'off' }}"{% endif %}
+          {% if field.min is defined %}min="{{ field.min }}"{% endif %}
+          {% if field.max is defined %}max="{{ field.max }}"{% endif %}
+        >
+        {% endif %}
+      </label>
+      {% endfor %}
+      <button class="button button-primary task-start" type="submit">▶ 启动任务</button>
+    </div>
+    <p id="run-result" class="task-submit-status" aria-live="polite"></p>
+  </form>
+</section>
+
+<section class="panel task-terminal-panel">
+  <div class="terminal-head">
+    <div class="terminal-title">
+      <span class="terminal-light"></span>
+      <strong>实时日志</strong>
+      <span id="terminal-job">{% if jobs %}{{ jobs[0].id }}{% else %}等待任务{% endif %}</span>
+    </div>
+    <div class="terminal-actions">
+      <a id="terminal-detail" class="icon-button {% if not jobs %}disabled{% endif %}" href="{% if jobs %}/jobs/{{ jobs[0].id }}{% else %}#{% endif %}" title="打开运行详情" aria-label="打开运行详情">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 5h5v5M10 14 19 5M19 14v5h-14v-14h5"/></svg>
+      </a>
+      <button id="terminal-clear" class="icon-button" type="button" title="清空显示" aria-label="清空显示">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13"/></svg>
+      </button>
+    </div>
+  </div>
+  <pre id="task-logs" class="task-logs">{% if not jobs %}尚未启动任务。{% endif %}</pre>
+</section>
+
+<section class="panel table-panel recent-panel">
+  <div class="recent-head">
+    <h2>最近运行</h2>
+    <a class="text-link" href="/tasks/{{ app.id }}/history">查看更多 <span>→</span></a>
+  </div>
+  <table class="jobs">
+    <thead><tr><th>ID</th><th>状态</th><th>开始</th><th>结束</th><th class="actions-column"></th></tr></thead>
+    <tbody>
+      {% for job in jobs %}
+      <tr>
+        <td><a class="job-link" href="/jobs/{{ job.id }}"><strong>{{ job.id }}</strong></a></td>
+        <td><span class="status status-{{ job.status }}">{{ {'waiting':'排队中','running':'运行中','succeeded':'已完成','failed':'失败','cancelled':'已取消'}.get(job.status, job.status) }}</span></td>
+        <td>{{ job.started_at or '—' }}</td>
+        <td>{{ job.finished_at or '—' }}</td>
+        <td class="row-actions">
+          {% if has_artifacts(job.id) %}
+          <a class="icon-button table-download" href="/api/jobs/{{ job.id }}/artifacts/download" title="下载本次账号产物" aria-label="下载本次账号产物">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></svg>
+          </a>
+          {% else %}
+          <span class="icon-button table-download disabled" title="暂无账号产物" aria-label="暂无账号产物">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></svg>
+          </span>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="empty">暂无任务记录</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<script>
+(() => {
+  const form = document.getElementById('run-form');
+  const optionalCredentials = [...form.querySelectorAll('[data-optional-credential]')];
+  const logs = document.getElementById('task-logs');
+  const terminalJob = document.getElementById('terminal-job');
+  const terminalDetail = document.getElementById('terminal-detail');
+  const result = document.getElementById('run-result');
+  const startButton = form.querySelector('.task-start');
+  const preferenceInputs = [...form.querySelectorAll('[data-persist-preference]')];
+  let activeJobId = {{ (jobs[0].id if jobs else none)|tojson }};
+  let offset = 0;
+  let timer = null;
+  let refreshing = false;
+  const stop = () => { if (timer) clearInterval(timer); timer = null; };
+  const setRunningState = (status) => {
+    const busy = status === 'waiting' || status === 'running';
+    startButton.disabled = busy;
+    startButton.classList.toggle('is-running', busy);
+    startButton.textContent = busy ? '任务运行中' : '▶ 启动任务';
+  };
+  document.addEventListener('page:beforeunload', stop, {once: true});
+
+  const clearOptionalCredentials = () => optionalCredentials.forEach((input) => { input.value = ''; });
+  clearOptionalCredentials();
+  window.addEventListener('pageshow', clearOptionalCredentials);
+
+  preferenceInputs.forEach((input) => input.addEventListener('change', async () => {
+    const previousValue = input.dataset.savedValue ?? (input.type === 'checkbox' ? String(!input.checked) : '');
+    const nextValue = input.type === 'checkbox' ? input.checked : input.value.trim();
+    input.disabled = true;
+    result.textContent = '正在自动保存...';
+    try {
+      const response = await fetch(`/api/tasks/${form.dataset.app}/preferences`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({field: input.dataset.fieldName, value: nextValue}),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || '自动保存失败');
+      result.textContent = '已自动保存';
+      window.setTimeout(() => {
+        if (result.textContent === '已自动保存') result.textContent = '';
+      }, 1800);
+    } catch (error) {
+      if (input.type === 'checkbox') input.checked = previousValue === 'true';
+      else input.value = previousValue;
+      result.textContent = error.message || '自动保存失败';
+    } finally {
+      if (input.type === 'checkbox') input.dataset.savedValue = String(input.checked);
+      else input.dataset.savedValue = input.value;
+      input.disabled = false;
+    }
+  }));
+
+  preferenceInputs.forEach((input) => {
+    input.dataset.savedValue = input.type === 'checkbox' ? String(input.checked) : input.value;
+  });
+
+  async function refreshLogs() {
+    if (!activeJobId || refreshing) return;
+    refreshing = true;
+    try {
+      const response = await fetch(`/api/jobs/${activeJobId}/logs?offset=${offset}`);
+      if (!response.ok) return;
+      const data = await response.json();
+      // 兼容旧 Web 进程的日志接口：没有 status 时单独读取任务状态。
+      const statusResponse = data.status ? null : await fetch(`/api/jobs/${activeJobId}`);
+      const jobState = data.status ? data.status : (statusResponse && statusResponse.ok ? (await statusResponse.json()).status : null);
+      if (jobState) setRunningState(jobState);
+      if (data.content) {
+        if (offset === 0) logs.textContent = '';
+        logs.textContent += `${data.content}${data.eof ? '' : '\n'}`;
+        logs.scrollTop = logs.scrollHeight;
+      }
+      offset = data.offset;
+      if (data.eof && timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    } catch (_) {
+      // 服务重启或短暂断连时保留当前日志，下一轮继续尝试。
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  function followJob(jobId) {
+    activeJobId = jobId;
+    offset = 0;
+    logs.textContent = '正在连接任务日志...';
+    setRunningState('waiting');
+    terminalJob.textContent = jobId;
+    terminalDetail.href = `/jobs/${jobId}`;
+    terminalDetail.classList.remove('disabled');
+    if (timer) clearInterval(timer);
+    refreshLogs();
+    timer = setInterval(refreshLogs, 1000);
+  }
+
+  if (activeJobId) followJob(activeJobId);
+  document.getElementById('terminal-clear').addEventListener('click', () => { logs.textContent = ''; });
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (startButton.disabled) return;
+    startButton.disabled = true;
+    startButton.classList.add('is-running');
+    startButton.textContent = '正在排队...';
+    const fields = {};
+    form.querySelectorAll('[data-field-name]').forEach((input) => {
+      const name = input.dataset.fieldName;
+      if (input.type === 'checkbox') {
+        fields[name] = input.checked;
+        return;
+      }
+      const value = input.value.trim();
+      if (input.hasAttribute('data-optional-credential') && !value) return;
+      fields[name] = value;
+    });
+
+    result.textContent = '正在提交...';
+    try {
+      const response = await fetch(`/api/tasks/${form.dataset.app}/run`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({fields}),
+      });
+      const data = await response.json();
+      if (response.ok) {
+        result.textContent = `任务已排队：${data.job_id}`;
+        followJob(data.job_id);
+      } else {
+        result.textContent = data.detail || JSON.stringify(data);
+        setRunningState('idle');
+      }
+    } catch (_) {
+      result.textContent = '启动请求失败，请确认本地服务正在运行';
+      setRunningState('idle');
+    }
+  });
+})();
+</script>
+{% endblock %}

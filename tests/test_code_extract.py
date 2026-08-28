@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import unittest
 
-from models.mail import MailMessage
-from providers.email_verification.code_extract import (
+from shared.models.mail import MailMessage
+from shared.providers.email_verification.code_extract import (
     extract_verification_code,
     strip_html,
     subject_matches_verify,

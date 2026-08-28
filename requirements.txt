@@ -6,6 +6,11 @@ playwright>=1.50,<2
 # Cloudflyer 安全子集：仅借用 DrissionPage 的普通 Chrome/CDP 生命周期。
 # 不引入其 MITM、DNS 改写、WSSocks 或验证码自动点击模块。
 DrissionPage==4.0.5.6
+# Bitdeer registration flow: RSA padding and CV-assisted captcha helpers
+pycryptodome>=3.20
+opencv-python-headless>=4.8
+numpy>=1.26
+ddddocr==1.6.1
 # 本地上游代理认证桥；仅做 CONNECT/TCP 转发，不进行 HTTPS MITM。
 pproxy==2.7.9
 # Camoufox 反检测 Firefox（Turnstile 默认引擎）。
@@ -14,3 +19,6 @@ pproxy==2.7.9
 # 可选 [geoip]：按出口 IP 对齐时区/语言（推荐）：
 #   pip install "camoufox[geoip]"
 camoufox[geoip]>=0.5.4
+
+# Web console
+-r requirements-web.txt

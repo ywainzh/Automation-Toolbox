@@ -1,134 +1,229 @@
-# ProxyScrape Auto-Registration
+# Automation Console（ProxyScrape + Bitdeer 统一控制台）
 
-项目的 API 请求和 Turnstile 浏览器请求统一经过模块化代理池。代理池从文本
-文件读取代理，按顺序轮换，并在代理失败时自动切换到下一条；代理池过期或
-没有可用代理时会终止流程，绝不会静默回退到直连。
+本仓库以原 ProxyScrape Auto-Registration 为统一单仓，集成了 `bitdeer-auto-res`，
+首批包含两个可独立运行的自动化任务和一个本地 Web 控制台：
 
-## 代理池配置
+- `apps/proxyscrape/`：ProxyScrape 自动注册任务。
+- `apps/bitdeer/`：Bitdeer 自动注册任务（每轮通过设置页配置的 Cloud Mail 新建邮箱）。
+- `web/`：本地 FastAPI 控制台，提供 Bitdeer、ProxyScrape、Settings 三个页面。
+- `shared/`：两个任务重复使用的公共模块。
+- `tools/`：统一配置、迁移、脱敏等工具。
 
-代理文件每行一条，支持带账号密码或无认证格式：
+## 快速开始
+
+### 1. 安装依赖
+
+```powershell
+python -m venv venv
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+任务需要的浏览器/代理/人工验证工具按实际配置准备；第一版 Web 控制台默认只绑定本机。
+
+### 2. 准备统一配置
+
+如果已有一套旧 `config.yaml`：
+
+```powershell
+.\venv\Scripts\python.exe tools\migrate_config.py `
+  --proxy "C:\path\to\old-proxyscrape\config.yaml" `
+  --bitdeer "C:\path\to\bitdeer-auto-res\config.yaml" `
+  --output config.yaml
+```
+
+如果是从零开始：
+
+```powershell
+Copy-Item config.example.yaml config.yaml
+# 然后编辑 config.yaml
+```
+
+`config.yaml` 是本地真实配置，已加入 `.gitignore`，不会入库。密钥字段不要提交到代码、日志、SQLite 或 Git 历史。
+
+### 3. 启动 Web 控制台
+
+```powershell
+.\venv\Scripts\python.exe run_web.py
+```
+
+浏览器打开：
+
+- 首页：`http://127.0.0.1:8000/`
+- Bitdeer 任务页：`http://127.0.0.1:8000/tasks/bitdeer`
+- ProxyScrape 任务页：`http://127.0.0.1:8000/tasks/proxyscrape`
+- Settings：`http://127.0.0.1:8000/settings`
+
+Web 不直接 import 两个旧任务的 `main.py` 后在线程里跑，而是通过 subprocess 启动对应任务 CLI，浏览器/验证码/代理状态与 Web 进程隔离。
+
+### 4. 独立命令行运行
+
+ProxyScrape：
+
+```powershell
+.\venv\Scripts\python.exe run_proxyscrape.py --count 1
+.\venv\Scripts\python.exe run_proxyscrape.py --count 3 --email "your_email@example.com"
+```
+
+Bitdeer：
+
+```powershell
+.\venv\Scripts\python.exe run_bitdeer.py --count 1
+.\venv\Scripts\python.exe run_bitdeer.py --count 5 --concurrency 2 --llm-concurrency 1
+```
+
+## 目录结构
+
+```text
+apps/
+  proxyscrape/       ProxyScrape 任务目录（app.yaml + main.py + 注册流程模块）
+  bitdeer/           Bitdeer 任务目录（app.yaml + main.py + 注册流程模块）
+shared/              公共能力：ApiClient、代理池、Cloud Mail、Sub2API、日志等
+web/                 FastAPI 应用、路由、模板、SQLite、任务调度
+tools/               配置加载、旧配置迁移、脱敏/密钥保留工具
+run_web.py           启动 Web 控制台
+run_proxyscrape.py   启动 ProxyScrape 任务 CLI
+run_bitdeer.py       启动 Bitdeer 任务 CLI
+config.example.yaml  统一配置模板
+requirements-web.txt Web 控制台额外依赖
+```
+
+### 新增一个任务页
+
+在 `apps/<task_id>/` 下新增：
+
+- `app.yaml`：任务 id、展示名、页面标题、入口命令、运行表单字段。
+- `main.py`：标准任务入口，读取统一 nested config 后运行自己的注册流程。
+
+`GET /api/apps` 会自动扫描 `apps/*/app.yaml`，未来新增任务不需要重构整站通用路由。
+
+## 统一配置
+
+配置模板见 `config.example.yaml`，主要分四块：
+
+```yaml
+server:
+  host: 127.0.0.1
+  port: 8000
+  python: ""   # 可选；Web subprocess 使用哪个 Python
+
+common:
+  timeout: 60
+  retries: 3
+  proxy_pool: { ... }
+  email_verification: { ... }
+  sub2api: { ... }
+  tasks:
+    max_global_running: 1  # 默认全局最多同时运行 1 个自动化任务
+
+apps:
+  proxyscrape: { ... }
+  bitdeer: { ... }
+```
+
+关键约定：
+
+- `common.*` 放两个任务都可能用到的 HTTP、代理、邮箱、Sub2API、全局任务调度设置。
+- `apps.proxyscrape.*` 放 ProxyScrape 专属配置。
+- `apps.bitdeer.*` 放 Bitdeer 专属配置。
+- 默认全局并发是 1，因为可见 Chrome、本地代理池、验证码状态不适合多个自动化任务同时抢用。需要时可调整 `common.tasks.max_global_running`。
+
+## Web 任务历史与日志
+
+任务历史写入本地 SQLite `data/web.db`，日志写入 `data/logs/jobs/<job_id>.log`。
+Web 启动的每次任务使用独立产物目录 `data/artifacts/jobs/<job_id>/`，可在任务页和
+运行历史页下载，不会与其他任务的输出混用。
+
+主要接口：
+
+- `GET /api/apps`：返回任务清单。
+- `POST /api/tasks/{app_id}/run`：启动任务，返回 `job_id`。
+- `GET /api/jobs`：查询任务历史。
+- `GET /api/jobs/{job_id}`：任务状态和摘要。
+- `GET /api/jobs/{job_id}/logs?offset=...`：增量读取日志，供前端轮询。
+- `POST /api/jobs/{job_id}/cancel`：取消 running/waiting 任务。
+- `POST /api/settings/test/{service}`：检测代理、LLM 或 Cloud Mail 连接。
+- `GET /api/jobs/{job_id}/artifacts/download`：下载单次运行的账号产物。
+- `GET /api/tasks/{app_id}/artifacts/download`：打包下载该任务的全部账号产物。
+
+## Settings 页面
+
+Settings 页面支持编辑并保存本地 `config.yaml`。这是仅绑定本机的管理页面，Sub2API、LLM 与 Cloud Mail 密钥会在输入框中明文显示和编辑；这些值不会写入任务表、日志或 SQLite。代理、LLM 与 Cloud Mail 分组可直接检测当前输入值，LLM 模型也可在页面中配置。
+
+## ProxyScrape 代理池说明
+
+代理池从文本文件读取代理，按顺序轮换；代理失败时自动切换下一条。代理文件每行一条：
 
 ```text
 http://username:password@host:port
 host:port
 ```
 
-在 `config.yaml` 中配置：
+在 `config.yaml` 的 `common.proxy_pool` 中启用：
 
 ```yaml
-proxy_pool:
-  enabled: true
-  file: "C:/path/to/proxies.txt"
-  validity_days: 7
-  created_at: ""
-  expires_at: ""
-  max_failures: 2
-  cooldown_seconds: 60
-```
-
-有效期按以下优先级计算：
-
-1. 填写 `expires_at` 时，以该 ISO-8601 时间为准；
-2. 否则填写 `created_at` 时，以 `created_at + validity_days` 为准；
-3. 两项都留空时，以代理文件最后修改时间加 7 天为准。
-
-程序启动和每次取得代理前都会检查有效期。如果跨过截止时间，会显示
-“代理池已过期”及具体截止时间，并要求更换代理文件。替换文件后保持
-`created_at`/`expires_at` 为空，即可自动按新文件修改时间重新计算。
-
-## 运行
-
-```powershell
-.\venv\Scripts\python.exe main.py
-```
-
-连续注册多个账号（每轮新建 API 会话，从邮箱池依次取用未用邮箱，
-重复利用已开好的 Turnstile 浏览器）：
-
-```powershell
-.\venv\Scripts\python.exe main.py --count 3
-```
-
-单轮注册失败不会中断整体循环，会记录失败邮箱并继续下一轮，最后汇总
-成功/失败次数。用 ``--email`` 指定邮箱时只适合单轮；多轮请使用邮箱池。
-
-临时覆盖代理文件路径：
-
-```powershell
-.\venv\Scripts\python.exe main.py --proxy-file "C:\path\to\proxies.txt"
-```
-
-使用浏览器完成 Turnstile 时，紧随其后的注册请求会复用浏览器选中的
-代理，以保持出口 IP 一致；其他请求继续从池中轮换。
-
-Turnstile 验证默认由 DrissionPage 驱动的系统 Chrome 完成：自动穿透
-Shadow DOM 定位并点击“我是人类”复选框，拿到 token 后直接返回，无需
-人工介入；自动点击失败时可在弹出的 Chrome 窗口手动补点。注册页的旗帜、
-统计和广告资源会通过 CDP 屏蔽，Turnstile 请求本身保持原样；组件加载
-失败时会关闭当前浏览器并串行换代理。同一进程任何时刻只运行一个浏览器，
-不会并发注册。
-
-## Turnstile 方案
-
-当前默认方案为 ``drission`` 引擎（``turnstile.browser.engine``）：
-
-- 使用系统 Chrome（要求版本 ≥ 150，默认路径
-  ``C:/Program Files/Google/Chrome/Application/chrome.exe``），保留原生
-  指纹，不走无头模式；
-- 自动点击复选框的逻辑移植自 Cloudflyer 项目（DrissionPage 穿透
-  Shadow DOM 定位 iframe 内 checkbox）；
-- 备选 ``playwright`` 引擎（``providers/turnstile/browser.py``）打开可见
-  窗口等待人工验证，可用于自动点击失效时的兜底。
-
-如需手动传入已验证的 token，使用 mock provider 并提供
-``--turnstile-token``。
-
-## 微软邮箱服务（邮箱池 + 验证码）
-
-``email_verification.provider: microsoft`` 时对接微软邮箱开放接口
-（``https://mail.0222999.xyz``），自动完成两件事：
-
-1. **邮箱池**：启动时从 ``accounts`` 接口全量拉取邮箱（主邮箱 + 别名），
-   落盘到 ``data/email_pool.json``（JSON，不入库）。注册成功后邮箱标记为
-   ``used`` 并永久跳过；失败累计到阈值后标记 ``skipped``。下次运行从池里
-   取未用邮箱，避免重复注册同一邮箱。
-2. **验证码轮询**：注册后轮询 ``messages`` 接口（间隔
-   ``poll_interval`` 秒），从邮件正文提取 ProxyScrape 验证码（10 位字母
-   数字）。邮件发得慢时自动多查几次，直到超时（``timeout`` 秒）。
-
-相关配置在 ``config.yaml`` 的 ``email_verification`` 段：
-
-```yaml
-email_verification:
-  provider: microsoft          # mock | http | microsoft
-  poll_interval: 5
-  timeout: 180
-  microsoft:
-    base_url: https://mail.0222999.xyz
-    api_key: "..."             # 开放接口 Key
-    pool_file: data/email_pool.json
-    fetch_on_start: true
-    min_unused: 20
+common:
+  proxy_pool:
+    enabled: true
+    file: "C:/path/to/proxies.txt"
+    validity_days: 7
+    created_at: ""
+    expires_at: ""
     max_failures: 2
+    cooldown_seconds: 60
 ```
 
-邮箱池为空时流程会报错并提示配置 ``force_refresh: true`` 重新拉取，
-不会静默回退到随机生成邮箱。用 ``--email`` 指定邮箱可绕过邮箱池。
+有效期优先级：
 
-## 导出
+1. `expires_at` 填写时以该 ISO-8601 时间为准；
+2. 否则 `created_at` 填写时以 `created_at + validity_days` 为准；
+3. 都为空时以代理文件最后修改时间加 7 天为准。
 
-注册成功后，代理列表导出为原始 txt 格式（每行一条
-``http://user:pass@ip:port``，与 ProxyScrape 官方导出一致），文件名用
-邮箱前缀区分：
+程序启动和每次取得代理前都会检查有效期。代理池过期时不会静默回退直连，会要求更换代理文件。
 
-```
-output/lennaohan60252_proxies_http.txt
-```
+## ProxyScrape Turnstile 与邮箱验证
 
-只导出 txt，不再生成 JSON。
+ProxyScrape 任务仍沿用原实现，Turnstile 默认通过可见 Chrome/DrissionPage 自动定位点击“我是人类”复选框；自动点击无效时可人工补点。
+
+两个任务统一使用设置页配置的 Cloud Mail。每轮注册都会新建邮箱，并从同一服务轮询验证码；运行入口不读取微软邮箱或本地邮箱池。
+
+## Bitdeer 任务
+
+Bitdeer 任务通过 Cloud Mail 发码、浏览器字段填写和 LLM 识别，相关专属配置位于 `apps.bitdeer`。运行前需检查：
+
+- `apps.bitdeer.browser.sign_up_url`
+- `apps.bitdeer.browser.executable_path`
+- `apps.bitdeer.llm.api_base` / `api_key`
+- `apps.bitdeer.sub2api_account`
+- `apps.bitdeer.defaults.count` / `concurrency` / `llm_concurrency`
 
 ## 测试
 
 ```powershell
-.\venv\Scripts\python.exe -m unittest discover -s tests -v
+.\venv\Scripts\python.exe -m pytest -q
 ```
+
+当前覆盖：
+
+- 配置迁移与 nested config 读写。
+- 旧 ProxyScrape / Bitdeer 业务测试的导入路径迁移。
+- Web 页面、API、任务创建、日志增量读取、取消任务、全局并发限制。
+- 设置页结构、明文配置读取与保存。
+
+## 敏感文件与 Git
+
+以下内容不得入库：
+
+- `config.yaml`
+- `data/`
+- `output/`
+- 任何包含真实 token、邮箱密钥、Sub2API key 的文件
+
+提交前建议检查：
+
+```powershell
+git status --short
+git check-ignore -v config.yaml data data/web.db data/logs/jobs/ output
+```
+
+本仓库远程属主是 `ywainzh`；如需推送，遵守本仓库 `AGENTS.md`：
+使用 `GH_TOKEN_YWAINZH`，禁止 GCM 登录弹窗，禁止把 token 写入配置或远程 URL。

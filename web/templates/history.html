@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}{{ app.name }} 运行历史 · 自动化控制台{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/task.css">{% endblock %}
+{% block content %}
+<div class="page-head history-page-head">
+  <div>
+    <div class="eyebrow">TASK HISTORY / {{ app.id|upper }}</div>
+    <h1>{{ app.name }} 运行历史</h1>
+  </div>
+  <div class="history-actions">
+    <a class="button button-ghost" href="/tasks/{{ app.id }}">返回任务</a>
+    <a class="button button-primary {% if not has_any_artifacts %}disabled{% endif %}" href="{% if has_any_artifacts %}/api/tasks/{{ app.id }}/artifacts/download{% else %}#{% endif %}" {% if not has_any_artifacts %}aria-disabled="true" title="暂无账号产物"{% endif %}>
+      <svg class="button-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></svg>
+      下载全部
+    </a>
+  </div>
+</div>
+
+<section class="panel table-panel history-panel">
+  <table class="jobs">
+    <thead><tr><th>ID</th><th>状态</th><th>开始</th><th>结束</th><th>退出码</th><th>摘要</th><th class="actions-column"></th></tr></thead>
+    <tbody>
+      {% for job in jobs %}
+      <tr>
+        <td><a class="job-link" href="/jobs/{{ job.id }}"><strong>{{ job.id }}</strong></a></td>
+        <td><span class="status status-{{ job.status }}">{{ {'waiting':'排队中','running':'运行中','succeeded':'已完成','failed':'失败','cancelled':'已取消'}.get(job.status, job.status) }}</span></td>
+        <td>{{ job.started_at or '—' }}</td>
+        <td>{{ job.finished_at or '—' }}</td>
+        <td>{{ job.exit_code if job.exit_code is not none else '—' }}</td>
+        <td>{{ job.summary or '—' }}</td>
+        <td class="row-actions">
+          {% if has_artifacts(job.id) %}
+          <a class="icon-button table-download" href="/api/jobs/{{ job.id }}/artifacts/download" title="下载本次账号产物" aria-label="下载本次账号产物">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></svg>
+          </a>
+          {% else %}
+          <span class="icon-button table-download disabled" title="暂无账号产物" aria-label="暂无账号产物">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></svg>
+          </span>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="empty">暂无运行记录</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}
