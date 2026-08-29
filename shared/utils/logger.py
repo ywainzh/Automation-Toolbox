@@ -5,7 +5,7 @@
     from shared.utils.logger import get_logger
     logger = get_logger("api.auth")
 
-输出格式: ``2026-08-09 14:30:00 [INFO ] api.auth - 消息``
+输出格式: ``2026-08-09 14:30:00 [INFO ] api.auth   auth.py:42 - 消息``
 整行颜色：DEBUG 灰、INFO 绿、WARNING 黄、ERROR/CRITICAL 红。
 非交互终端（重定向/管道）或设置 ``NO_COLOR`` 时自动关闭颜色。
 """
@@ -14,7 +14,9 @@ import logging
 import os
 import sys
 
-_FORMAT = "%(asctime)s [%(levelname)-5s] %(name)s - %(message)s"
+# name 是并发任务的区分标识（task_1/task_2），filename:lineno 用来直接定位出问题的代码，
+# 二者都要：只有 name 时看不出是哪个文件，只有文件名时并发日志混在一起分不清是哪条任务。
+_FORMAT = "%(asctime)s [%(levelname)-5s] %(name)-10s %(filename)s:%(lineno)d - %(message)s"
 _DATEFMT = "%Y-%m-%d %H:%M:%S"
 
 # ANSI 颜色码：按日志等级区分
@@ -51,7 +53,10 @@ def _ensure_configured() -> None:
     if _configured:
         return
     # 默认输出 ANSI 颜色（终端/IDE 均能解析）；设置 NO_COLOR 或重定向到文件时关闭
-    use_color = os.environ.get("NO_COLOR") is None
+    use_color = os.environ.get("NO_COLOR") is None and sys.stderr.isatty()
+    # WARNING/CRITICAL 比其他级别长两三个字符，会把后面的文件名列顶歪；截成 4 字后整份日志成列。
+    logging.addLevelName(logging.WARNING, "WARN")
+    logging.addLevelName(logging.CRITICAL, "CRIT")
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(_ColorFormatter(_FORMAT, datefmt=_DATEFMT, enabled=use_color))
     root = logging.getLogger()

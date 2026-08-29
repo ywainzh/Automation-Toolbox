@@ -68,7 +68,6 @@
 
 .settings-surface {
   padding: 0;
-  overflow: hidden;
 }
 
 .settings-panel[hidden] {
@@ -159,6 +158,124 @@
 }
 
 .settings-check-result.is-bad {
+  color: #d95656;
+}
+
+.settings-check-result.is-warn {
+  color: #c68913;
+}
+
+/* 模型下拉：输入框右侧挂一个箭头按钮，点开才去服务端拉列表 */
+.settings-combo {
+  position: relative;
+}
+
+.settings-combo [data-combo-input] {
+  padding-right: 36px;
+}
+
+.settings-combo-toggle {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  bottom: 1px;
+  width: 32px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 0 4px 4px 0;
+  background: transparent;
+  color: #8b96a6;
+  cursor: pointer;
+}
+
+.settings-combo-toggle:hover {
+  background: #f0f0ff;
+  color: #5755dd;
+}
+
+.settings-combo-toggle:disabled {
+  cursor: wait;
+  opacity: .5;
+}
+
+.settings-combo-toggle:focus-visible {
+  outline: 2px solid #7775eb;
+  outline-offset: -2px;
+}
+
+.settings-combo-toggle svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.settings-combo-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  z-index: 20;
+  padding: 6px;
+  border: 1px solid #e1e5ec;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 10px 26px rgba(64, 76, 105, .16);
+}
+
+.settings-combo-menu[hidden] {
+  display: none;
+}
+
+.settings-field .settings-combo-search {
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+.settings-combo-list {
+  max-height: 232px;
+  overflow-y: auto;
+}
+
+.settings-combo-option {
+  width: 100%;
+  display: block;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #465065;
+  cursor: pointer;
+  font: 12px/1.4 Consolas, ui-monospace, monospace;
+  text-align: left;
+  word-break: break-all;
+}
+
+.settings-combo-option:hover {
+  background: #f0f0ff;
+  color: #5755dd;
+}
+
+.settings-combo-option.is-current {
+  background: #eeefff;
+  color: #5755dd;
+  font-weight: 700;
+}
+
+.settings-combo-note {
+  margin: 0;
+  padding: 10px;
+  color: #8b96a6;
+  font-size: 12px;
+}
+
+.settings-combo-note.is-bad {
   color: #d95656;
 }
 

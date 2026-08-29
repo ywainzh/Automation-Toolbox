@@ -21,6 +21,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from shared.browser.human_input import HumanInput, PlaywrightBackend
+from shared.core.exit_check import log_exit
 from shared.core.proxy import proxy_server_url
 from apps.bitdeer.providers.captcha.icon_solver import (
     IconSolveError,
@@ -172,6 +174,7 @@ class BitdeerSignUpBrowser:
             }
         if self._proxy_url:
             opts["proxy"] = _build_camoufox_proxy(self._proxy_url)
+        log_exit(self.logger, self._proxy_url)
         opts["window"] = (self.window_width, self.window_height)
 
         # pproxy 桥会把全局 asyncio policy 改成 Selector；Playwright 主线程
@@ -1351,27 +1354,18 @@ class BitdeerSignUpBrowser:
             self.logger.warning("未找到邮箱输入框，转人工操作")
             return False
         # 填入并校验（最多重试3次）
+        human = HumanInput(PlaywrightBackend(page), logger=self.logger)
         filled_ok = False
         value = ""  # 预初始化，避免赋值前抛异常时 except 引用 value → UnboundLocalError
         for attempt in range(3):
             try:
-                email_input.click(timeout=5_000)
-            except Exception as exc:
-                self.logger.warning("[填写] 点击输入框失败(%s)，用 focus 兜底", exc)
-                try:
-                    email_input.focus()
-                except Exception:
-                    pass
-            # 清空输入框并手动输入邮箱（避免JS赋值被前端清空）
-            try:
-                email_input.fill("")  # 先清空（fill 自带短 timeout）
-                email_input.type(email, delay=random.uniform(50, 120))
-                time.sleep(0.4)
+                human.type_text(email_input, email)
                 value = (email_input.input_value() or "").strip()
                 if value == email:
                     filled_ok = True
                     self.logger.info("[填写校验] 邮箱已正确填入: %s", value)
                     break
+                email_input.fill("")
             except Exception as exc:
                 self.logger.warning(
                     "[填写校验] 第%d次填入失败(%s): value=%r，重试", attempt + 1, exc, value
@@ -1388,8 +1382,8 @@ class BitdeerSignUpBrowser:
             btn = page.locator(f"button:has-text({_SEND_BUTTON_TEXT!r})").first
             btn.wait_for(state="visible", timeout=5_000)
             try:
-                btn.click(timeout=5_000)
-                self.logger.info("[发卡] Playwright click 成功")
+                human.click(btn)
+                self.logger.info("[发卡] 拟人化点击成功")
             except Exception as exc:
                 self.logger.warning("[发卡] Playwright click 卡壳(%s)，改用 JS dispatch click", exc)
                 page.evaluate(

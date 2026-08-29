@@ -113,7 +113,7 @@ common:
   email_verification: { ... }
   sub2api: { ... }
   tasks:
-    max_global_running: 1  # 默认全局最多同时运行 1 个自动化任务
+    max_global_running: 3  # 全局最多同时运行几个自动化任务，可在设置页调整
 
 apps:
   proxyscrape: { ... }
@@ -125,7 +125,7 @@ apps:
 - `common.*` 放两个任务都可能用到的 HTTP、代理、邮箱、Sub2API、全局任务调度设置。
 - `apps.proxyscrape.*` 放 ProxyScrape 专属配置。
 - `apps.bitdeer.*` 放 Bitdeer 专属配置。
-- 默认全局并发是 1，因为可见 Chrome、本地代理池、验证码状态不适合多个自动化任务同时抢用。需要时可调整 `common.tasks.max_global_running`。
+- 全局并发由 `common.tasks.max_global_running` 控制，也可在设置页「基础设置 → 同时运行任务数」改，保存后立即生效、无需重启。每个并发任务都会各起一个可见浏览器，机器扛不住就调小。两个 ProxyScrape 任务同时跑会争抢同一个邮箱池文件（`data/email_pool.json`），不同任务之间则互不影响。
 
 ## Web 任务历史与日志
 

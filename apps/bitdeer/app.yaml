@@ -1,5 +1,7 @@
 id: bitdeer
 name: Bitdeer
+icon: "◈"
+order: 2
 title: Bitdeer 自动注册
 description: 自动创建 Cloud Mail 邮箱、浏览器发码并调用 Bitdeer API 注册。
 entrypoint: run_bitdeer.py
@@ -35,6 +37,16 @@ fields:
     default: false
     preference_path: apps.bitdeer.run_preferences.allow_shared_egress
     flag: --allow-shared-egress
+  - name: use_proxy
+    label: 走代理流量
+    type: boolean
+    default: true
+    preference_path: apps.bitdeer.proxy_enabled
+    flag: --use-proxy
+    false_flag: --no-use-proxy
+    requires_config:
+      - path: common.proxy
+        label: 代理地址
   - name: import_sub2api
     label: 导入到 Sub2API
     type: boolean

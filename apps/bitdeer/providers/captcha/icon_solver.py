@@ -26,6 +26,9 @@ import numpy as np
 
 from shared.utils.openai_compat import openai_v1_url
 
+from .icon_prompt import LETTERS, build_prompt
+from .icon_prompt import parse_answers as _parse_answers
+
 
 class IconSolveError(RuntimeError):
     """图标点选求解失败。"""
@@ -122,6 +125,7 @@ def _configured_vl(image_bytes: bytes, prompt: str, *,
                  "Authorization": "Bearer " + api_key,
                  "User-Agent": "Mozilla/5.0"})
     call_deadline = time.monotonic() + max(float(timeout), 0.05)
+    call_start = time.monotonic()
     for attempt in range(retries + 1):
         remaining = call_deadline - time.monotonic()
         if remaining <= 0:
@@ -146,48 +150,18 @@ def _configured_vl(image_bytes: bytes, prompt: str, *,
             raise IconSolveError(f"控制台 LLM 调用失败，重试已耗尽（{reason}）")
         delay = min(0.5 * (2 ** attempt), max(0.0, call_deadline - time.monotonic()))
         if delay <= 0:
-            raise IconSolveTimeout("控制台 LLM 重试前预算已耗尽")
+            # 这条分支排在 warning 之前，早先直接抛「预算耗尽」，失败原因被整个吞掉：
+            # 日志里看不出是模型太慢、网关 5xx 还是网络不通，无从排查。
+            raise IconSolveTimeout(
+                f"控制台 LLM 重试前预算已耗尽（末次失败: {reason}，"
+                f"本次调用已耗时 {time.monotonic() - call_start:.1f}s）"
+            )
         if logger:
             logger.warning(
                 "[求解器] 控制台 LLM 暂时不可用（%s），%.1fs 后重试 %d/%d",
                 reason, delay, attempt + 1, retries,
             )
         time.sleep(delay)
-
-
-def _parse_answers(text: str, n: int) -> dict[int, str]:
-    """解析 LLM 输出，返回 {row: 字母}。"""
-    # 优先解析完整 JSON，兼容模型包裹的 markdown code fence；不再静默覆盖
-    # 重复 row，避免一个不完整回答被误认为完整答案。
-    payload = None
-    match = re.search(r"\[[\s\S]*\]", text or "")
-    if match:
-        try:
-            payload = json.loads(match.group(0))
-        except (TypeError, ValueError):
-            payload = None
-    if not isinstance(payload, list):
-        return {}
-
-    answers: dict[int, str] = {}
-    used_letters: set[str] = set()
-    for item in payload:
-        if not isinstance(item, dict):
-            return {}
-        row = item.get("row")
-        answer = item.get("answer")
-        if (isinstance(row, bool) or not isinstance(row, int)
-                or not 0 <= row < n
-                or not isinstance(answer, str)
-                or not re.fullmatch(r"[A-H]", answer)):
-            return {}
-        if row in answers or answer in used_letters:
-            return {}
-        answers[row] = answer
-        used_letters.add(answer)
-    if len(answers) != n or set(answers) != set(range(n)):
-        return {}
-    return answers
 
 
 def _global_vote_assignment(
@@ -800,7 +774,7 @@ def locate_icons(
         boxes.sort(key=lambda b: -(b[2] - b[0]) * (b[3] - b[1]))
         boxes = boxes[:n * 2]
     m = len(boxes)
-    letters = "ABCDEFGH"[:m]
+    letters = LETTERS[:m]
     decision["candidate_boxes"] = [list(map(int, box)) for box in boxes]
 
     # ---- CV 主导：pixel_match 打分 + 贪心互斥分配（可开关关闭） ----
@@ -819,22 +793,7 @@ def locate_icons(
         raise IconSolveError("纯 CV 测试模式：CV 低置信就失败换题，不走 LLM 兜底")
     # CV 低置信或关闭 → 使用控制台模型进行多次置换投票。
     log.info("[求解器] 走控制台模型识别（三次投票）: %s", llm_model)
-    prompt = (
-        "这是 GeeTest 图标点选验证码的匹配题。图中有%d行，"
-        "每行【左侧】是 TARGET 彩色提示图标，"
-        "【右侧】是%d个从大图中裁出的彩色候选小图(分别标字母 %s)。\n"
-        "任务：在每行右侧候选中，找出与该行 TARGET **形状和颜色都一致**的同一个图标。"
-        "提示图标和它在主图中的本体是同一个图形，可能只是缩放/轻微旋转/光照略有差异，"
-        "但轮廓、内部纹路、配色应当相同。\n"
-        "硬性规则：\n"
-        "1. 形状是首要判据，颜色次之——两个图必须轮廓一致才算匹配，不要仅因颜色相近就选；\n"
-        "2. 每行的答案必须互不相同——字母 %s 在一题里最多出现一次（每封只对应一个真图标，避免重复选中同一候选）；\n"
-        "3. 若某行看起来都不完美匹配，仍选「最接近」的一个，但绝不能与其他行重复；\n"
-        "4. 只输出严格 JSON 数组，不要 markdown、解释文字或重复字母。\n"
-        "输出格式：[{\"row\":0,\"answer\":\"A\"},{\"row\":1,\"answer\":\"B\"},...]\n"
-        "其中 row 为行号(从0起)，answer 为该行选中的候选字母。" % (
-            n, m, letters, letters)
-    )
+    prompt = build_prompt(n, m)
 
     sample_seconds: list[float] = []
 

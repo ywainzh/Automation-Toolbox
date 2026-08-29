@@ -43,7 +43,7 @@ common:
     expires_in_days: 7
 
   tasks:
-    max_global_running: 1
+    max_global_running: 3
 
 apps:
   proxyscrape:
@@ -106,3 +106,27 @@ apps:
       count: 1
       concurrency: 3
       llm_concurrency: 2
+
+  grok:
+    password:
+      min_length: 16
+      include_special: true
+    browser:
+      signup_url: "https://accounts.x.ai/sign-up?redirect=grok-com"
+      headless: false
+      window_size: "1280,900"
+      step_timeout: 60            # 单步（填邮箱/验证码）重试上限，秒
+      profile_timeout: 45         # 资料页填写 + 等 Turnstile 通过的上限，秒
+      sso_timeout: 45             # 提交后等 sso cookie 落地的上限，秒
+    email_verification:
+      timeout: 180                # 接码总预算，秒（须大于 resend_after）
+      resend_after: 60            # 久等不到验证码就点一次「重新发送」；0 表示不重发
+    output:
+      dir: output
+    sub2api_account:
+      enabled: true
+      group_name: Grok            # sub2api 上的 grok 分组名
+      concurrency: 10
+      account_name_prefix: ""
+    defaults:
+      count: 1

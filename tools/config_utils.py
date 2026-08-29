@@ -121,3 +121,27 @@ def write_flat_config(cfg: dict[str, Any], app_id: str, path: str | Path | None 
 
 def is_nested_config(cfg: dict[str, Any]) -> bool:
     return isinstance(cfg.get("apps"), dict) and bool(cfg.get("apps"))
+
+
+# 关代理时要摘掉的环境变量。前四个是 shared.core.proxy 的回退来源，
+# ALL_PROXY 则是 libcurl（curl_cffi）自己会读的。
+_PROXY_ENV_VARS = (
+    "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy",
+)
+
+
+def apply_proxy_switch(cfg: dict[str, Any], app_id: str, use_proxy: bool) -> None:
+    """应用运行参数里的「启用代理」开关（就地改 cfg）。
+
+    关代理时不能只清配置：``shared.core.proxy`` 在代理为空时会回退读环境变量，
+    而 ``run_<app>.py`` 是**进程内 import** 内层 main，没有子进程边界可隔离，
+    只能在同进程里把这几个变量摘掉，否则「不勾选」仍会走本机系统代理。
+
+    开代理时不做任何事——直接让设置页配好的 ``common.proxy`` 生效。
+    """
+    if use_proxy:
+        return
+    deep_set(cfg, f"apps.{app_id}.proxy", "")
+    deep_set(cfg, f"apps.{app_id}.proxy_pool.enabled", False)
+    for name in _PROXY_ENV_VARS:
+        os.environ.pop(name, None)

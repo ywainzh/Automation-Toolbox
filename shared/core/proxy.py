@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import os
 from typing import Any
+from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
@@ -85,4 +86,25 @@ def proxy_server_url(proxy: str = "") -> str:
     return ""
 
 
-__all__ = ["resolve_proxies", "apply_proxies", "proxy_server_url"]
+def safe_proxy_label(proxy: str = "") -> str:
+    """把代理地址裁成可入日志的 ``scheme://host:port``，丢掉账号密码。
+
+    代理串常带 ``user:pass@``，直接打印等于把凭据写进日志文件。
+    """
+    value = proxy_server_url(proxy)
+    if not value:
+        return ""
+    parsed = urlsplit(value)
+    host = parsed.hostname or ""
+    if not host:
+        return "<invalid-proxy>"
+    port = f":{parsed.port}" if parsed.port else ""
+    return f"{parsed.scheme or 'http'}://{host}{port}"
+
+
+__all__ = [
+    "resolve_proxies",
+    "apply_proxies",
+    "proxy_server_url",
+    "safe_proxy_label",
+]

@@ -91,7 +91,11 @@ class AuthenticatedProxyBridge:
             error = self._startup_error
             self.stop()
             raise ProxyBridgeError(f"启动本地代理桥失败: {error}") from error
-        self.logger.info("本地代理认证桥已启动: %s", self.url)
+        # 只打印上游 host:port：账号密码在 proxy.username/password 里，绝不入日志。
+        self.logger.info(
+            "本地代理认证桥已启动: %s:%s -> 上游 %s:%s",
+            self.host, self.port, self.proxy.host, self.proxy.port,
+        )
         return self
 
     def stop(self) -> None:

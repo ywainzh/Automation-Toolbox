@@ -97,6 +97,40 @@ class Sub2ApiUploaderTests(unittest.TestCase):
         # 至少查询了 3 次
         self.assertGreaterEqual(len(fake.requests), 3)
 
+    def test_zero_healthy_nodes_warns_even_though_job_completed(self) -> None:
+        """status=completed 但一个节点都没入池时必须告警。
+
+        实测遇到过总节点=100/健康=0/失败=100 却只打 INFO 汇总的情况，
+        读日志的人会当成导入成功。
+        """
+        fake = FakeSession(
+            [
+                FakeResponse({"data": {"id": 61, "status": "completed",
+                                       "total_nodes": 100, "healthy_nodes": 0,
+                                       "duplicate_nodes": 0, "failed_nodes": 100,
+                                       "deleted_nodes": 0,
+                                       "rate_limited_nodes": 0}}),
+            ]
+        )
+        with patch.object(self.uploader, "_session", fake):
+            with self.assertLogs(self.uploader.logger, level="WARNING") as logs:
+                self.uploader.wait_import_job(61)
+        self.assertIn("全部未通过", "".join(logs.output))
+
+    def test_all_healthy_does_not_warn(self) -> None:
+        fake = FakeSession(
+            [
+                FakeResponse({"data": {"id": 62, "status": "completed",
+                                       "total_nodes": 5, "healthy_nodes": 5,
+                                       "duplicate_nodes": 0, "failed_nodes": 0,
+                                       "deleted_nodes": 0,
+                                       "rate_limited_nodes": 0}}),
+            ]
+        )
+        with patch.object(self.uploader, "_session", fake):
+            with self.assertNoLogs(self.uploader.logger, level="WARNING"):
+                self.uploader.wait_import_job(62)
+
     def test_wait_job_failed_raises(self) -> None:
         fake = FakeSession(
             [

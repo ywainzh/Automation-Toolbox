@@ -1,5 +1,7 @@
 id: proxyscrape
 name: ProxyScrape
+icon: "↗"
+order: 1
 title: ProxyScrape 自动注册
 description: 使用 Cloud Mail、代理池和 Turnstile 流程自动注册 ProxyScrape 账号。
 entrypoint: run_proxyscrape.py
@@ -21,6 +23,16 @@ fields:
     default: ""
     preference_path: apps.proxyscrape.run_preferences.proxy_file
     flag: --proxy-file
+  - name: use_proxy
+    label: 走代理流量
+    type: boolean
+    default: true
+    preference_path: apps.proxyscrape.proxy_enabled
+    flag: --use-proxy
+    false_flag: --no-use-proxy
+    requires_config:
+      - path: common.proxy
+        label: 代理地址
   - name: save_sub2api
     label: 保存到 Sub2API
     type: boolean

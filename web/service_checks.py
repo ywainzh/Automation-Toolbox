@@ -2,15 +2,27 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import time
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from curl_cffi import requests
 from curl_cffi.requests.exceptions import RequestException
 
+from apps.bitdeer.providers.captcha.icon_prompt import (
+    PROBE_ANSWER,
+    PROBE_CANDIDATES,
+    PROBE_IMAGE,
+    PROBE_ROWS,
+    build_prompt,
+    parse_answers,
+)
 from shared.utils.openai_compat import openai_v1_url
 
 _PROXY_CHECK_URL = "https://www.gstatic.com/generate_204"
+# 验证码整题预算约 65s，比这还慢的模型就算能识图也过不了题，没必要再等
+_LLM_PROBE_TIMEOUT = 60
 _SUCCESS_CODES = {0, 200, "0", "200", ""}
 _TOKEN_KEYS = ("token", "jwt", "accessToken", "authorization")
 
@@ -112,36 +124,114 @@ def check_proxy(values: dict[str, Any]) -> dict[str, Any]:
         session.close()
 
 
-def check_llm(values: dict[str, Any]) -> dict[str, Any]:
+def _llm_credentials(values: dict[str, Any]) -> tuple[str, str]:
     api_base = _http_url(
         _required(values, "apps.bitdeer.llm.api_base", "LLM Base URL"),
         "LLM Base URL",
     )
-    api_key = _required(values, "apps.bitdeer.llm.api_key", "LLM API Key")
+    return api_base, _required(values, "apps.bitdeer.llm.api_key", "LLM API Key")
+
+
+def _upstream_error(response, api_key: str) -> str:
+    """从上游错误响应里取一句人话，避免只报一个裸状态码。"""
+    payload = _json_object(response)
+    detail = ""
+    if payload:
+        error = payload.get("error")
+        if isinstance(error, dict):
+            detail = str(error.get("message") or "")
+        elif isinstance(error, str):
+            detail = error
+        detail = detail or str(payload.get("message") or "")
+    detail = " ".join(detail.split())[:160]
+    # 上游偶尔把请求内容回显在报错里，绝不能把 key 透出到页面
+    return detail.replace(api_key, "***") if detail else ""
+
+
+def check_llm(values: dict[str, Any]) -> dict[str, Any]:
+    api_base, api_key = _llm_credentials(values)
     model = _required(values, "apps.bitdeer.llm.model", "模型")
+    prompt = build_prompt(PROBE_ROWS, PROBE_CANDIDATES)
+    image = base64.b64encode(PROBE_IMAGE.read_bytes()).decode()
+    body = {
+        "model": model,
+        "messages": [{"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + image}},
+            {"type": "text", "text": prompt},
+        ]}],
+        "max_tokens": 400,
+    }
+    session = _new_session()
+    started = time.monotonic()
+    try:
+        response = session.post(
+            openai_v1_url(api_base, "chat/completions"),
+            json=body,
+            headers={"authorization": "Bearer " + api_key},
+            timeout=_LLM_PROBE_TIMEOUT,
+        )
+        elapsed = time.monotonic() - started
+        status = int(response.status_code)
+        if status in {401, 403}:
+            return {"ok": False, "message": "LLM 鉴权失败，请检查 API Key"}
+        if not 200 <= status < 300:
+            detail = _upstream_error(response, api_key)
+            return {"ok": False,
+                    "message": f"LLM 服务返回 HTTP {status}" + (f"：{detail}" if detail else "")}
+        payload = _json_object(response)
+        choices = (payload or {}).get("choices")
+        text = ""
+        if isinstance(choices, list) and choices:
+            message = choices[0].get("message") if isinstance(choices[0], dict) else None
+            if isinstance(message, dict) and isinstance(message.get("content"), str):
+                text = message["content"]
+        if not text.strip():
+            return {"ok": False, "level": "bad",
+                    "message": f"模型没有返回内容（{elapsed:.1f}s），该模型可能不支持图片输入"}
+        answers = parse_answers(text, PROBE_ROWS)
+        if not answers:
+            return {"ok": False, "level": "warn",
+                    "message": f"模型能应答但没按格式作答（{elapsed:.1f}s），大概率不支持识图"}
+        if answers != PROBE_ANSWER:
+            return {"ok": True, "level": "warn",
+                    "message": f"能识图但样题答错（{elapsed:.1f}s），过验证码的成功率会偏低"}
+        return {"ok": True, "level": "ok",
+                "message": f"识图正常，样题答对，耗时 {elapsed:.1f}s"}
+    except RequestException:
+        return {"ok": False, "message": "LLM 连接失败，请检查地址或服务状态"}
+    except Exception:
+        return {"ok": False, "message": "LLM 检测失败，请检查连接配置"}
+    finally:
+        session.close()
+
+
+def list_llm_models(values: dict[str, Any]) -> dict[str, Any]:
+    api_base, api_key = _llm_credentials(values)
     session = _new_session()
     try:
         response = session.get(
             openai_v1_url(api_base, "models"),
             headers={"authorization": "Bearer " + api_key},
-            timeout=15,
+            timeout=20,
         )
         status = int(response.status_code)
         if status in {401, 403}:
-            return {"ok": False, "message": "LLM 鉴权失败，请检查 API Key"}
+            return {"ok": False, "message": "鉴权失败，请检查 API Key"}
         if not 200 <= status < 300:
-            return {"ok": False, "message": f"LLM 服务返回异常状态（HTTP {status}）"}
+            detail = _upstream_error(response, api_key)
+            return {"ok": False,
+                    "message": f"服务返回 HTTP {status}" + (f"：{detail}" if detail else "")}
         payload = _json_object(response)
         if payload is None:
-            return {"ok": False, "message": "LLM 服务响应格式不正确"}
-        models = _model_ids(payload)
-        if models and model not in models:
-            return {"ok": False, "message": "LLM 服务可访问，但未找到当前配置的模型"}
-        return {"ok": True, "message": "LLM 服务正常，当前模型可用"}
+            return {"ok": False, "message": "服务响应格式不正确"}
+        models = sorted(_model_ids(payload), key=str.lower)
+        if not models:
+            return {"ok": False, "message": "该服务没有返回任何模型"}
+        return {"ok": True, "models": models, "message": f"共 {len(models)} 个模型"}
     except RequestException:
-        return {"ok": False, "message": "LLM 连接失败，请检查地址或服务状态"}
+        return {"ok": False, "message": "连接失败，请检查地址或服务状态"}
     except Exception:
-        return {"ok": False, "message": "LLM 检测失败，请检查连接配置"}
+        return {"ok": False, "message": "获取模型列表失败，请检查连接配置"}
     finally:
         session.close()
 
@@ -201,11 +291,23 @@ _CHECKERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
 }
 
 
+_MODEL_LISTERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
+    "llm": list_llm_models,
+}
+
+
 async def check_service(service: str, values: dict[str, Any]) -> dict[str, Any]:
     checker = _CHECKERS.get(service)
     if checker is None:
         raise CheckInputError("不支持的检测类型")
     return await asyncio.to_thread(checker, values)
+
+
+async def list_service_models(service: str, values: dict[str, Any]) -> dict[str, Any]:
+    lister = _MODEL_LISTERS.get(service)
+    if lister is None:
+        raise CheckInputError("该分组不支持获取模型列表")
+    return await asyncio.to_thread(lister, values)
 
 
 __all__ = [
@@ -214,4 +316,6 @@ __all__ = [
     "check_llm",
     "check_proxy",
     "check_service",
+    "list_llm_models",
+    "list_service_models",
 ]

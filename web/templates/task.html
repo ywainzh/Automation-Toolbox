@@ -91,6 +91,7 @@
   </table>
 </section>
 
+<script src="/static/log-tail.js?v=6"></script>
 <script>
 (() => {
   const form = document.getElementById('run-form');
@@ -108,9 +109,11 @@
   const stop = () => { if (timer) clearInterval(timer); timer = null; };
   const setRunningState = (status) => {
     const busy = status === 'waiting' || status === 'running';
-    startButton.disabled = busy;
-    startButton.classList.toggle('is-running', busy);
-    startButton.textContent = busy ? '任务运行中' : '▶ 启动任务';
+    // 全局并发可在设置页调大，上一个任务没跑完也允许再排一个：按钮只换文案不禁用。
+    // 真正的禁用只发生在提交请求往返期间（防连点），由 submit 处理器负责。
+    startButton.disabled = false;
+    startButton.classList.remove('is-running');
+    startButton.textContent = busy ? '▶ 再启动一个' : '▶ 启动任务';
   };
   document.addEventListener('page:beforeunload', stop, {once: true});
 
@@ -152,18 +155,22 @@
 
   async function refreshLogs() {
     if (!activeJobId || refreshing) return;
+    const jobId = activeJobId;
     refreshing = true;
     try {
-      const response = await fetch(`/api/jobs/${activeJobId}/logs?offset=${offset}`);
+      const response = await fetch(`/api/jobs/${jobId}/logs?offset=${offset}`);
       if (!response.ok) return;
       const data = await response.json();
       // 兼容旧 Web 进程的日志接口：没有 status 时单独读取任务状态。
-      const statusResponse = data.status ? null : await fetch(`/api/jobs/${activeJobId}`);
+      const statusResponse = data.status ? null : await fetch(`/api/jobs/${jobId}`);
       const jobState = data.status ? data.status : (statusResponse && statusResponse.ok ? (await statusResponse.json()).status : null);
+      // 请求在途时用户可能已经启动了新任务。旧任务的响应会把按钮改回「可启动」、
+      // 用上一次的日志覆盖终端，还会顺手 clearInterval 掐掉新任务的轮询，一律丢弃。
+      if (jobId !== activeJobId) return;
       if (jobState) setRunningState(jobState);
       if (data.content) {
-        if (offset === 0) logs.textContent = '';
-        logs.textContent += `${data.content}${data.eof ? '' : '\n'}`;
+        if (offset === 0) LogTail.clear(logs);
+        LogTail.append(logs, `${data.content}${data.eof ? '' : '\n'}`);
         logs.scrollTop = logs.scrollHeight;
       }
       offset = data.offset;
@@ -174,14 +181,15 @@
     } catch (_) {
       // 服务重启或短暂断连时保留当前日志，下一轮继续尝试。
     } finally {
-      refreshing = false;
+      if (jobId === activeJobId) refreshing = false;
     }
   }
 
   function followJob(jobId) {
     activeJobId = jobId;
     offset = 0;
-    logs.textContent = '正在连接任务日志...';
+    refreshing = false;
+    LogTail.clear(logs); LogTail.append(logs, '正在连接任务日志...');
     setRunningState('waiting');
     terminalJob.textContent = jobId;
     terminalDetail.href = `/jobs/${jobId}`;
@@ -192,7 +200,7 @@
   }
 
   if (activeJobId) followJob(activeJobId);
-  document.getElementById('terminal-clear').addEventListener('click', () => { logs.textContent = ''; });
+  document.getElementById('terminal-clear').addEventListener('click', () => { LogTail.clear(logs); });
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();

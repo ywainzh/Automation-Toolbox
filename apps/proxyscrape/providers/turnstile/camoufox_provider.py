@@ -21,6 +21,8 @@ import re
 import time
 from urllib.parse import urlparse
 
+from shared.browser.human_input import HumanInput, PlaywrightBackend
+from shared.core.exit_check import format_exit, is_blocked_exit, resolve_exit_ip
 from shared.core.proxy import proxy_server_url
 from shared.providers.base import TurnstileProvider
 
@@ -38,13 +40,6 @@ _TOKEN_JS = """(() => {
   return '';
 })()"""
 _MIN_TOKEN_LEN = 80
-# 出口 IP 黑名单（与 drission 引擎一致；CF 对这些 ISP 风控极严）
-_BLOCKED_ASN_NUMS = {5650, 7922}          # Frontier / Comcast
-_BLOCKED_ISP_SUBSTR = (
-    "comcast cable",
-    "comcast ip services",
-    "frontier communications",
-)
 
 
 class CamoufoxTurnstileLoadError(RuntimeError):
@@ -70,76 +65,6 @@ def _build_camoufox_proxy(proxy_str: str) -> dict:
         result["password"] = parsed.password
     return result
 
-
-def _resolve_exit_ip(proxy_url: str, timeout: float = 8.0) -> str:
-    """经代理多源探测出口公网 IP（供 geoip 使用）；失败返回空串。"""
-    import urllib.request
-
-    proxy_str = (proxy_url or "").strip()
-    handler = (
-        urllib.request.ProxyHandler({"http": proxy_str, "https": proxy_str})
-        if proxy_str
-        else urllib.request.ProxyHandler({})
-    )
-    opener = urllib.request.build_opener(handler)
-    deadline = time.monotonic() + max(2.0, min(timeout, 20.0))
-    for url in (
-        "https://api.ipify.org",
-        "https://checkip.amazonaws.com",
-        "https://icanhazip.com",
-    ):
-        try:
-            raw = opener.open(url, timeout=6).read().decode("utf-8", "replace")
-            ip = raw.strip()
-            if re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", ip):
-                return ip
-        except Exception:
-            if time.monotonic() > deadline:
-                break
-    return ""
-
-
-def lookup_exit_meta(ip: str) -> dict:
-    """查出口 IP 归属（ASN/ISP），强制直连；失败返回空 dict。"""
-    import json
-    import urllib.request
-
-    ip = (ip or "").strip()
-    if not ip:
-        return {}
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    try:
-        raw = opener.open(f"https://ipwho.is/{ip}", timeout=10).read().decode(
-            "utf-8", errors="replace"
-        )
-        data = json.loads(raw or "{}")
-        conn = data.get("connection") or {}
-        return {
-            "asn": conn.get("asn"),
-            "isp": str(conn.get("isp") or data.get("isp") or "").lower(),
-            "city": data.get("city") or "",
-            "timezone": data.get("timezone") or "",
-        }
-    except Exception:
-        return {}
-
-
-def is_blocked_exit(ip: str) -> tuple[bool, str]:
-    """出口 IP 是否命中黑名单，返回 (是否命中, 描述)。"""
-    info = lookup_exit_meta(ip)
-    if not info:
-        return False, "出口 IP 归属查询失败（跳过黑名单检查）"
-    try:
-        asn = int(info.get("asn"))
-    except (TypeError, ValueError):
-        asn = None
-    blob = f"{info.get('isp', '')} {info.get('city', '')}".lower()
-    if asn in _BLOCKED_ASN_NUMS:
-        return True, f"命中黑名单 ASN{asn}: {blob}"
-    for key in _BLOCKED_ISP_SUBSTR:
-        if key in blob:
-            return True, f"命中黑名单 ISP '{key}': {blob}"
-    return False, f"出口信誉检查通过: {blob or ip}"
 
 
 class ManualCamoufoxTurnstileProvider(TurnstileProvider):
@@ -276,19 +201,18 @@ class ManualCamoufoxTurnstileProvider(TurnstileProvider):
             else:
                 bridge_url = proxy_url
             opts["proxy"] = _build_camoufox_proxy(bridge_url)
-            exit_ip = _resolve_exit_ip(proxy_url)
+            exit_ip = resolve_exit_ip(proxy_url)
             if not exit_ip:
                 raise CamoufoxTurnstileLoadError(
                     "代理出口 IP 解析失败（代理不可用或过慢）"
                 )
             blocked, reason = is_blocked_exit(exit_ip)
-            self.logger.info("%s (ip=%s)", reason, exit_ip)
             if blocked:
+                self.logger.warning("%s (ip=%s)", reason, exit_ip)
                 raise CamoufoxTurnstileLoadError(reason)
             opts["geoip"] = exit_ip
             self.logger.info(
-                "Camoufox 经代理启动，出口 %s（geoip 已对齐时区/语言）",
-                exit_ip,
+                "代理已启用: 出口 %s（geoip 已对齐时区/语言）", format_exit(exit_ip)
             )
 
         opts["window"] = (self.window_width, self.window_height)
@@ -376,9 +300,7 @@ class ManualCamoufoxTurnstileProvider(TurnstileProvider):
             time.sleep(2.0)
 
     def _fill_form(self, page, email: str, password: str) -> None:
-        """预填注册表单（Camoufox humanize 已处理鼠标轨迹）。"""
-        import random
-
+        """预填注册表单（共享拟人化输入模块）。"""
         email_input = page.locator('input[type="email"]').first
         password_inputs = page.locator('input[type="password"]')
         try:
@@ -388,15 +310,14 @@ class ManualCamoufoxTurnstileProvider(TurnstileProvider):
             return
         if count < 2:
             return
-        # 逐字符输入（Playwright type 自带按键级事件 + delay）
+        human = HumanInput(PlaywrightBackend(page), logger=self.logger)
         for locator, text in (
             (email_input, email),
             (password_inputs.nth(0), password),
             (password_inputs.nth(1), password),
         ):
-            locator.click(delay=random.uniform(60, 140))
-            locator.type(text, delay=random.uniform(60, 130))
-            time.sleep(random.uniform(0.4, 0.9))
+            human.type_text(locator, text)
+            human.pause(0.4, 0.9)
 
     def _wait_for_token(self, page) -> str:
         """轮询 token；未通过时按坐标点击 Turnstile 复选框。"""

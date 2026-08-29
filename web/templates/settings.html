@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}设置 · 自动化控制台{% endblock %}
-{% block head %}<link rel="stylesheet" href="/static/settings.css">{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/settings.css?v=3">{% endblock %}
 {% block content %}
 <div class="page-head settings-page-head">
   <div>
@@ -67,15 +67,35 @@
               spellcheck="false"
             >{{ format_config_value(cfg, field) }}</textarea>
             {% else %}
-            <input
-              type="{{ 'password' if field.type == 'password' else ('number' if field.type == 'integer' else 'text') }}"
-              name="{{ field.path }}"
-              value="{{ format_config_value(cfg, field) }}"
-              placeholder="{{ field.placeholder or '' }}"
-              {% if field.type == 'password' %}autocomplete="new-password"{% endif %}
-              {% if field.min is defined %}min="{{ field.min }}"{% endif %}
-              {% if field.max is defined %}max="{{ field.max }}"{% endif %}
-            >
+            <div {% if field.models %}class="settings-combo" data-model-picker="{{ field.models }}"{% endif %}>
+              <input
+                type="{{ 'password' if field.type == 'password' else ('number' if field.type == 'integer' else 'text') }}"
+                name="{{ field.path }}"
+                value="{{ format_config_value(cfg, field) }}"
+                placeholder="{{ field.placeholder or '' }}"
+                {% if field.type == 'password' %}autocomplete="new-password"{% endif %}
+                {% if field.min is defined %}min="{{ field.min }}"{% endif %}
+                {% if field.max is defined %}max="{{ field.max }}"{% endif %}
+                {% if field.models %}data-combo-input role="combobox" aria-expanded="false" aria-autocomplete="list"{% endif %}
+              >
+              {% if field.models %}
+              <button class="settings-combo-toggle" type="button" data-combo-toggle title="获取模型列表" aria-label="获取模型列表">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="settings-combo-menu" data-combo-menu hidden>
+                <input
+                  class="settings-combo-search"
+                  data-combo-search
+                  type="text"
+                  placeholder="搜索模型"
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-label="搜索模型"
+                >
+                <div class="settings-combo-list" data-combo-list role="listbox"></div>
+              </div>
+              {% endif %}
+            </div>
             {% endif %}
           </label>
           {% endfor %}
@@ -125,7 +145,7 @@
     button.disabled = true;
     label.textContent = '检测中';
     result.className = 'settings-check-result checking';
-    result.textContent = '正在连接服务';
+    result.textContent = button.dataset.serviceCheck === 'llm' ? '正在识别验证码样图' : '正在连接服务';
 
     try {
       const response = await fetch(`/api/settings/test/${encodeURIComponent(button.dataset.serviceCheck)}`, {
@@ -135,7 +155,8 @@
       });
       const data = await response.json();
       const ok = response.ok && data.ok === true;
-      result.className = `settings-check-result ${ok ? 'is-ok' : 'is-bad'}`;
+      const level = data.level || (ok ? 'ok' : 'bad');
+      result.className = `settings-check-result is-${level}`;
       result.textContent = data.message || data.detail || (ok ? '连接正常' : '检测失败');
     } catch (error) {
       result.className = 'settings-check-result is-bad';
@@ -145,6 +166,111 @@
       label.textContent = '检测';
     }
   }));
+
+  // 模型下拉：点箭头去服务端拉一次模型列表，菜单内的搜索框只负责筛选。
+  // 搜索刻意不复用模型输入框——否则搜完不选直接关掉，输入框里会残留半截关键词当成模型名保存。
+  document.querySelectorAll('[data-model-picker]').forEach((combo) => {
+    const input = combo.querySelector('[data-combo-input]');
+    const toggle = combo.querySelector('[data-combo-toggle]');
+    const menu = combo.querySelector('[data-combo-menu]');
+    const search = combo.querySelector('[data-combo-search]');
+    const list = combo.querySelector('[data-combo-list]');
+    let models = null;
+
+    const close = () => {
+      menu.hidden = true;
+      input.setAttribute('aria-expanded', 'false');
+    };
+    const note = (text, cls) => {
+      list.replaceChildren();
+      const el = document.createElement('p');
+      el.className = `settings-combo-note${cls ? ' ' + cls : ''}`;
+      el.textContent = text;
+      list.appendChild(el);
+    };
+    const matches = () => {
+      const keyword = search.value.trim().toLowerCase();
+      if (!models) return [];
+      return keyword ? models.filter((m) => m.toLowerCase().includes(keyword)) : models;
+    };
+    const pick = (model) => {
+      input.value = model;
+      close();
+      input.focus();
+    };
+    const render = () => {
+      if (!models) return;
+      const hits = matches();
+      if (!hits.length) return note(`没有匹配「${search.value.trim()}」的模型`);
+      list.replaceChildren();
+      let current = null;
+      hits.forEach((model) => {
+        const option = document.createElement('button');
+        option.type = 'button';
+        option.className = 'settings-combo-option';
+        option.setAttribute('role', 'option');
+        option.textContent = model;
+        if (model === input.value.trim()) {
+          option.classList.add('is-current');
+          current = option;
+        }
+        option.addEventListener('click', () => pick(model));
+        list.appendChild(option);
+      });
+      if (current) current.scrollIntoView({block: 'nearest'});
+    };
+
+    const load = async () => {
+      const group = combo.closest('.settings-group');
+      const values = {};
+      group.querySelectorAll('[name]').forEach((field) => { values[field.name] = field.value; });
+      toggle.disabled = true;
+      note('正在获取模型列表…');
+      try {
+        const response = await fetch(`/api/settings/models/${encodeURIComponent(combo.dataset.modelPicker)}`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(values),
+        });
+        const data = await response.json();
+        if (!response.ok || data.ok !== true) {
+          models = null;
+          note(data.message || data.detail || '获取模型列表失败', 'is-bad');
+          return;
+        }
+        models = data.models || [];
+        render();
+      } catch (error) {
+        models = null;
+        note('获取失败，请确认本地服务正在运行', 'is-bad');
+      } finally {
+        toggle.disabled = false;
+      }
+    };
+
+    toggle.addEventListener('click', () => {
+      if (!menu.hidden) return close();
+      search.value = '';
+      menu.hidden = false;
+      input.setAttribute('aria-expanded', 'true');
+      load();
+      search.focus();
+    });
+    search.addEventListener('input', render);
+    // 搜索框长在 <label> 里，不拦住冒泡的话点击会被 label 转发去聚焦模型输入框
+    search.addEventListener('click', (event) => event.stopPropagation());
+    search.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') return close();
+      if (event.key !== 'Enter') return;
+      event.preventDefault();  // 否则回车会直接提交整个设置表单
+      const hits = matches();
+      if (hits.length) pick(hits[0]);
+    });
+    input.addEventListener('keydown', (event) => { if (event.key === 'Escape') close(); });
+    document.addEventListener('click', (event) => {
+      if (!menu.hidden && !combo.contains(event.target)) close();
+    });
+  });
 })();
 </script>
 {% endblock %}

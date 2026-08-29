@@ -108,6 +108,8 @@
 }
 
 .task-logs {
+  scrollbar-width: thin;
+  scrollbar-color: #46587c #161e2d;
   min-height: 300px;
   max-height: 420px;
   margin: 0;
@@ -118,6 +120,33 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: 12px/1.7 Consolas, "SFMono-Regular", monospace;
+}
+
+.task-logs::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.task-logs::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.task-logs::-webkit-scrollbar-thumb {
+  background: #46587c;
+  border: 2px solid #161e2d;
+  border-radius: 8px;
+}
+
+.task-logs::-webkit-scrollbar-thumb:hover {
+  background: #4d5f85;
+}
+
+.task-logs::-webkit-scrollbar-thumb:active {
+  background: #5755dd;
+}
+
+.task-logs::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 .icon-button {

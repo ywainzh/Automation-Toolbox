@@ -124,7 +124,9 @@ def _build_components(
         if proxy_override is not None
         else str(_deep_get(cfg, "proxy", "") or "").strip()
     )
-    task_logger = get_logger(f"run.{run_id or 'single'}.{task_id or 'task'}")
+    # 通道只保留任务序号：run_id 每行重复一遍毫无信息量（整份日志本来就属于同一次运行），
+    # 定位代码位置改由格式里的 filename:lineno 承担。
+    task_logger = get_logger(task_id or "task")
 
     client = ApiClient(
         base_url="https://account-api.bitdeer.com",

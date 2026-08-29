@@ -246,7 +246,7 @@ class ConstructionTests(unittest.TestCase):
         )
         client = make_client(session)
         client.login_cooldown = 3.0
-        with patch("core.cloud_mail_http.time.sleep") as sleep_mock:
+        with patch("shared.core.cloud_mail_http.time.sleep") as sleep_mock:
             client.request_json("GET", "/api/user/list", use_admin=True)
         # 登录后只 sleep 一次（冷却），业务请求不需要再次冷却
         self.assertEqual(sleep_mock.call_count, 1)
@@ -256,7 +256,7 @@ class ConstructionTests(unittest.TestCase):
             [login_resp("t1"), biz_resp({"list": []})]
         )
         client = make_client(session)  # login_cooldown=0
-        with patch("core.cloud_mail_http.time.sleep") as sleep_mock:
+        with patch("shared.core.cloud_mail_http.time.sleep") as sleep_mock:
             client.request_json("GET", "/api/user/list", use_admin=True)
         self.assertEqual(sleep_mock.call_count, 0)
 

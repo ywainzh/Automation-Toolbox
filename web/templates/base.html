@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{% block title %}自动化控制台{% endblock %}</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/layout.css"><link rel="stylesheet" href="/static/task.css"><link rel="stylesheet" href="/static/settings.css">{% block head %}{% endblock %}</head>
-<body><div class="shell"><aside class="sidebar"><a class="brand" href="/" data-spa-link><span class="brand-mark">A</span><span>自动化控制台</span></a><div class="nav-label">工作区</div><nav class="nav-list"><a class="nav-link {% if request.url.path == '/' %}active{% endif %}" href="/" data-spa-link>⌂ <span>控制台</span></a><a class="nav-link {% if '/proxyscrape' in request.url.path %}active{% endif %}" href="/tasks/proxyscrape" data-spa-link>↗ <span>ProxyScrape</span></a><a class="nav-link {% if '/bitdeer' in request.url.path %}active{% endif %}" href="/tasks/bitdeer" data-spa-link>◈ <span>Bitdeer</span></a></nav><div class="nav-label nav-label-bottom">系统</div><nav class="nav-list"><a class="nav-link {% if request.url.path == '/settings' %}active{% endif %}" href="/settings" data-spa-link>⚙ <span>设置</span></a></nav><div class="sidebar-foot"><span class="dot dot-green"></span>仅本机运行</div></aside><main class="main-area"><header class="topbar"><div><span class="eyebrow">AUTOMATION WORKSPACE</span><span class="topbar-title">任务运行中心</span></div><div class="topbar-meta">本地环境 · <span id="route-path">{{ request.url.path }}</span></div></header><div class="content" id="page-content">{% block content %}{% endblock %}</div></main></div>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{% block title %}自动化控制台{% endblock %}</title><link rel="icon" type="image/png" sizes="48x48" href="/static/favicon.png"><link rel="apple-touch-icon" href="/static/logo.png"><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/static/style.css?v=9"><link rel="stylesheet" href="/static/layout.css?v=6"><link rel="stylesheet" href="/static/task.css?v=6"><link rel="stylesheet" href="/static/settings.css?v=6">{% block head %}{% endblock %}</head>
+<body><div class="shell"><aside class="sidebar"><a class="brand" href="/" data-spa-link><img class="brand-mark" src="/static/logo.png" alt="logo" /><span>自动化控制台</span></a><div class="nav-label">工作区</div><nav class="nav-list"><a class="nav-link {% if request.url.path == '/' %}active{% endif %}" href="/" data-spa-link>⌂ <span>控制台</span></a>{% for nav in nav_apps %}<a class="nav-link {% if '/' ~ nav.id in request.url.path %}active{% endif %}" href="/tasks/{{ nav.id }}" data-spa-link>{{ nav.icon or '◇' }} <span>{{ nav.name or nav.id }}</span></a>{% endfor %}</nav><div class="nav-label nav-label-bottom">系统</div><nav class="nav-list"><a class="nav-link {% if request.url.path == '/settings' %}active{% endif %}" href="/settings" data-spa-link>⚙ <span>设置</span></a></nav><div class="sidebar-foot"><span class="dot dot-green"></span>仅本机运行</div></aside><main class="main-area"><header class="topbar"><div><span class="eyebrow">AUTOMATION WORKSPACE</span><span class="topbar-title">任务运行中心</span></div><div class="topbar-meta">本地环境 · <span id="route-path">{{ request.url.path }}</span></div></header><div class="content" id="page-content">{% block content %}{% endblock %}</div></main></div>
 <script>
 (() => {
   let navigationToken = 0;
@@ -11,14 +11,24 @@
     const href = new URL(link.href).pathname;
     link.classList.toggle('active', href === '/' ? path === '/' : path.startsWith(href));
   });
-  const runPageScripts = () => {
-    content.querySelectorAll('script').forEach((source) => {
+  const runPageScripts = async () => {
+    for (const source of [...content.querySelectorAll('script')]) {
       const script = document.createElement('script');
-      if (source.src) script.src = source.src;
-      else script.textContent = source.textContent;
-      document.body.appendChild(script);
-      source.remove();
-    });
+      if (source.src) {
+        // 动态插入的外链脚本是 async 的：不等它加载完就跑后面的内联脚本，
+        // 内联脚本会撞上 "LogTail is not defined" 而中断，连 submit 监听都来不及注册，
+        // 表单于是退化成原生 GET 提交（整页刷新）。必须逐个串行等待。
+        script.src = source.src;
+        const loaded = new Promise((resolve) => { script.onload = script.onerror = resolve; });
+        document.body.appendChild(script);
+        source.remove();
+        await loaded;
+      } else {
+        script.textContent = source.textContent;
+        document.body.appendChild(script);
+        source.remove();
+      }
+    }
     document.dispatchEvent(new CustomEvent('page:loaded'));
   };
   const navigate = async (url, replace = false) => {
@@ -53,6 +63,8 @@
   });
   window.addEventListener('popstate', () => navigate(location.href, true));
   document.addEventListener('page:loaded', () => setActive(location.pathname));
-  runPageScripts();
+  // 首屏的 <script> 浏览器解析时已经执行过，这里不能再跑一遍：
+  // 那会让页面脚本出现两个实例（两套轮询定时器、日志行重复渲染）。
+  document.dispatchEvent(new CustomEvent('page:loaded'));
 })();
 </script></body></html>

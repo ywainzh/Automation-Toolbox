@@ -151,15 +151,28 @@ class Sub2ApiUploader:
 
     def _log_summary(self, job: dict) -> None:
         """汇总数量写入日志（文档允许记录汇总数量，不含账号密码）。"""
+        total = job.get("total_nodes", 0)
+        healthy = job.get("healthy_nodes", 0)
         self.logger.info(
             "导入汇总: 总节点=%s, 健康=%s, 重复=%s, 限流=%s, 失败=%s, 删除=%s",
-            job.get("total_nodes", 0),
-            job.get("healthy_nodes", 0),
+            total,
+            healthy,
             job.get("duplicate_nodes", 0),
             job.get("rate_limited_nodes", 0),
             job.get("failed_nodes", 0),
             job.get("deleted_nodes", 0),
         )
+        # status=completed 只代表任务跑完了，不代表节点可用。全军覆没时若只
+        # 打上面那行 INFO，读日志的人会以为导入成功，实际一个节点都没入池。
+        if total and not healthy:
+            self.logger.warning(
+                "导入任务虽已完成，但 %s 个节点全部未通过 Sub2API 健康检查，"
+                "本次没有任何节点入池；节点本身是否可用需另行验证%s",
+                total,
+                f"（服务端说明: {job['error_message']}）"
+                if job.get("error_message")
+                else "",
+            )
 
     def close(self) -> None:
         self._session.close()

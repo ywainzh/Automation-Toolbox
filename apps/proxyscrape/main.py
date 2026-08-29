@@ -21,6 +21,7 @@ from datetime import date, datetime, timedelta
 
 import yaml
 
+from shared.core.proxy import safe_proxy_label
 from shared.utils.logger import get_logger
 
 PROXYSCRAPE_API_BASE_URL = "https://dashboard.proxyscrape.com/v2"
@@ -111,10 +112,20 @@ def _build_proxy_pool(
     """按配置创建代理池；相对路径以配置文件所在目录为基准。"""
     from shared.core.proxy_pool import ProxyPool
 
-    enabled = bool(_deep_get(cfg, "proxy_pool.enabled", True))
+    # 缺省关闭：配置里没写 proxy_pool 时不该自作主张启用，否则会绕过运行参数
+    # 里的「启用代理」开关（池一旦启用就逐请求覆盖 session 级代理）。
+    enabled = bool(_deep_get(cfg, "proxy_pool.enabled", False))
     if not enabled:
         if logger:
-            logger.info("代理池已禁用；将为每个客户端使用默认代理配置")
+            # 「代理池」是轮换池，跟设置页的固定代理是两回事。只说池关了会让人
+            # 误以为代理没生效，所以这里必须把实际在用的那个代理一起报出来。
+            fixed = _proxy_of(cfg)
+            logger.info(
+                "代理池未启用；%s",
+                f"全程使用设置页配置的固定代理 {safe_proxy_label(fixed)}"
+                if fixed
+                else "且未配置固定代理，将本机直连",
+            )
         return None
 
     raw_path = str(file_override or _deep_get(cfg, "proxy_pool.file", "")).strip()

@@ -78,6 +78,7 @@ def discover_apps() -> list[dict[str, Any]]:
             apps.append(data)
         except Exception:
             continue
+    apps.sort(key=lambda item: (int(item.get("order") or 99), item["id"]))
     return apps
 
 
@@ -283,6 +284,7 @@ def setting_sections() -> list[dict[str, Any]]:
                     "description": "所有自动化任务共用的请求参数。",
                     "fields": [
                         {"path": "common.timeout", "label": "请求超时（秒）", "type": "integer", "min": 1},
+                        {"path": "common.tasks.max_global_running", "label": "同时运行任务数", "type": "integer", "min": 1, "max": 10},
                     ],
                 },
                 {
@@ -308,7 +310,7 @@ def setting_sections() -> list[dict[str, Any]]:
                     "fields": [
                         {"path": "apps.bitdeer.llm.api_base", "label": "Base URL", "type": "url", "placeholder": "https://api.example.com"},
                         {"path": "apps.bitdeer.llm.api_key", "label": "API Key", "type": "text"},
-                        {"path": "apps.bitdeer.llm.model", "label": "模型", "type": "text", "placeholder": "Qwen/Qwen3-VL-235B-A22B-Instruct"},
+                        {"path": "apps.bitdeer.llm.model", "label": "模型", "type": "text", "models": "llm", "placeholder": "Qwen/Qwen3-VL-32B-Instruct"},
                     ],
                 },
             ],

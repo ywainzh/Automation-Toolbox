@@ -95,7 +95,7 @@ def migrate(proxy_cfg: dict | None = None, bitdeer_cfg: dict | None = None, *, p
             sub = dict(deep_get(cfg, "sub2api", {}) or {})
     common["sub2api"] = sub or deep_get(proxy_cfg, "sub2api", {}) or deep_get(bitdeer_cfg, "sub2api", {}) or {}
 
-    common["tasks"] = {"max_global_running": 1}
+    common["tasks"] = {"max_global_running": 3}
 
     apps = {
         "proxyscrape": {},

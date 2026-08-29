@@ -8,7 +8,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
-from tools.config_utils import DEFAULT_CONFIG_PATH, deep_set, load_yaml, write_flat_config
+from tools.config_utils import (
+    DEFAULT_CONFIG_PATH,
+    apply_proxy_switch,
+    deep_set,
+    load_yaml,
+    write_flat_config,
+)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -26,6 +32,12 @@ def _parser() -> argparse.ArgumentParser:
     sub2api.add_argument("--no-import-sub2api", dest="import_sub2api", action="store_false",
                          help="本次运行不导入账号到 Sub2API")
     p.set_defaults(import_sub2api=None)
+    proxy = p.add_mutually_exclusive_group()
+    proxy.add_argument("--use-proxy", dest="use_proxy", action="store_true",
+                       help="本次运行走配置好的代理")
+    proxy.add_argument("--no-use-proxy", dest="use_proxy", action="store_false",
+                       help="本次运行走本地直连（忽略配置与系统代理环境变量）")
+    p.set_defaults(use_proxy=None)
     return p
 
 
@@ -36,6 +48,8 @@ def main(argv: list[str] | None = None) -> int:
         deep_set(cfg, "apps.bitdeer.output.dir", str(Path(args.output_dir).resolve()))
     if args.import_sub2api is not None:
         deep_set(cfg, "apps.bitdeer.sub2api_account.enabled", args.import_sub2api)
+    if args.use_proxy is not None:
+        apply_proxy_switch(cfg, "bitdeer", args.use_proxy)
     defaults = cfg.get("apps", {}).get("bitdeer", {}).get("defaults", {}) or {}
     count = args.count if args.count is not None else int(defaults.get("count", 1))
     concurrency = args.concurrency if args.concurrency is not None else int(defaults.get("concurrency", 3))

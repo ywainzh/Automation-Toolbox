@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -50,12 +50,20 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Automation Control", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
+FAVICON_FILE = STATIC_DIR / "favicon.ico"
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    return FileResponse(FAVICON_FILE)
+
 
 def _cfg() -> dict[str, Any]:
     return cfg_state or web_config.load_config()
 
 
 def _templates(request: Request, name: str, **ctx: Any):
+    ctx.setdefault("nav_apps", web_config.discover_apps())
     return TEMPLATES.TemplateResponse(request, name, ctx)
 
 
@@ -129,6 +137,17 @@ async def api_test_service(service: str, request: Request):
         raise HTTPException(status_code=400, detail="检测参数必须是对象")
     try:
         return await service_checks.check_service(service, payload)
+    except service_checks.CheckInputError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/settings/models/{service}")
+async def api_list_service_models(service: str, request: Request):
+    payload = await request.json()
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="取模型参数必须是对象")
+    try:
+        return await service_checks.list_service_models(service, payload)
     except service_checks.CheckInputError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -270,4 +289,7 @@ async def settings_save(request: Request):
     web_config.write_config(merged)
     global cfg_state
     cfg_state = merged
+    # 并发数改了要当场生效：调度器只在启动时读过一次，不同步的话得重启 Web 才认。
+    if manager is not None:
+        manager.max_global_running = web_config.get_max_global_running(merged)
     return _templates(request, "settings.html", cfg=merged, sections=web_config.setting_sections(), error=None, saved=True)
