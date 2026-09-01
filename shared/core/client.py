@@ -133,8 +133,8 @@ class ApiClient:
         :param referer:   浏览器指纹头构建用，必填（空串则不加 referer）
         :param extra_headers: 额外请求头（如 content-type）
         """
-        headers = self._build_headers(referer, extra_headers)
         url = self.base_url + path
+        headers = self._build_headers(referer, url, extra_headers)
         if data is not None and multipart is not None:
             raise ValueError("data 与 multipart 不能同时使用")
 
@@ -229,10 +229,10 @@ class ApiClient:
 
     # ---- 内部 ----
 
-    def _build_headers(self, referer: str, extra: dict | None) -> dict:
+    def _build_headers(self, referer: str, url: str, extra: dict | None) -> dict:
         from shared.core.headers import build_browser_headers
 
-        headers = build_browser_headers(referer)
+        headers = build_browser_headers(referer, url)
         if extra:
             headers.update(extra)
         if self._token:

@@ -1,5 +1,7 @@
 curl_cffi>=0.7.0
 PyYAML>=6.0
+# 注册用随机英文人名库（邮箱 local part / 资料页姓名）。
+Faker>=30
 # 人工验证方案：Playwright 启动可见 Chromium，由用户亲自完成 Turnstile。
 # 若未在配置中指定 executable_path，首次安装后还需执行：python -m playwright install chromium
 playwright>=1.50,<2

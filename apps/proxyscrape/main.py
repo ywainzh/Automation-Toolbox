@@ -71,15 +71,6 @@ def _rmtree(path: str) -> None:
     shutil.rmtree(path)
 
 
-def _generate_email(cfg: dict) -> str:
-    """按配置生成邮箱: {prefix}{随机数}@{domain}。"""
-    prefix = _deep_get(cfg, "email.prefix", "user")
-    domain = _deep_get(cfg, "email.domain", "")
-    if not domain:
-        raise ValueError("config.email.domain 不能为空")
-    return f"{prefix}{secrets.randbelow(10 ** 6):06d}@{domain}"
-
-
 def _generate_password(cfg: dict) -> str:
     """生成满足复杂度要求的随机密码。"""
     min_len = int(_deep_get(cfg, "password.min_length", 16))
@@ -197,20 +188,15 @@ def _build_cloud_domains(cfg: dict) -> set[str]:
     return {str(d).strip().lower() for d in domains if str(d).strip()}
 
 
-def _create_cloud_email(cfg: dict, cloud_provider, *, prefix: str, logger) -> str:
+def _create_cloud_email(*, cloud_provider, available_domains: list[str], logger) -> str:
     """通过设置页配置的 Cloud Mail 为本轮注册创建一个新邮箱。"""
-    domains = sorted(_build_cloud_domains(cfg))
-    if not domains:
-        raise RuntimeError("Cloud Mail 可用域名未配置")
-    for attempt in range(1, 4):
-        local_part = f"{prefix}{secrets.randbelow(10 ** 6):06d}"
-        try:
-            account = cloud_provider.create_account(local_part, domains[0])
-            logger.info("Cloud Mail 已新建本轮邮箱: %s", account.email)
-            return account.email
-        except Exception as exc:
-            logger.warning("Cloud Mail 新建邮箱失败（第 %d/3 次）: %s", attempt, exc)
-    raise RuntimeError("Cloud Mail 连续新建邮箱失败（已重试 3 次）")
+    from shared.utils.email_name import create_cloud_email
+
+    return create_cloud_email(
+        cloud_provider=cloud_provider,
+        available_domains=available_domains,
+        logger=logger,
+    )
 
 
 def _build_turnstile_provider(cfg: dict, cli_token: str, *, proxy_pool=None):
@@ -573,9 +559,8 @@ def main(
             )
 
             email = _create_cloud_email(
-                cfg,
-                cloud_provider,
-                prefix=_deep_get(cfg, "email.prefix", "user"),
+                cloud_provider=cloud_provider,
+                available_domains=list(_build_cloud_domains(cfg)),
                 logger=logger,
             )
 

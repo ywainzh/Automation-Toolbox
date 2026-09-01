@@ -1,0 +1,25 @@
+id: anyun
+name: AnyunVPN
+icon: "⬡"
+order: 4
+title: AnyunVPN 节点拉取
+description: 匿名注册虚拟 iOS 设备，拉取 api.anyunvpn.com 的节点列表并逐个换取订阅链接。
+entrypoint: run_anyun.py
+fields:
+  - name: count
+    label: 注册设备台数
+    type: integer
+    default: 1
+    min: 1
+    preference_path: apps.anyun.defaults.count
+    flag: --count
+  - name: use_proxy
+    label: 走代理流量
+    type: boolean
+    default: true
+    preference_path: apps.anyun.proxy_enabled
+    flag: --use-proxy
+    false_flag: --no-use-proxy
+    requires_config:
+      - path: common.proxy
+        label: 代理地址

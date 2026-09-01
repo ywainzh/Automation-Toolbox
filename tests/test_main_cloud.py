@@ -175,11 +175,13 @@ class AcquireEmailTests(unittest.TestCase):
         cfg = main_mod._load_config(str(self.cfg))
         logger = MagicMock(spec=["info", "warning"])
 
+        domains = list(main_mod._build_cloud_domains(cfg))
+
         first = main_mod._create_cloud_email(
-            cfg, cloud, prefix="dylan", logger=logger
+            cloud_provider=cloud, available_domains=domains, logger=logger
         )
         second = main_mod._create_cloud_email(
-            cfg, cloud, prefix="dylan", logger=logger
+            cloud_provider=cloud, available_domains=domains, logger=logger
         )
 
         self.assertEqual(cloud.created, [first, second])

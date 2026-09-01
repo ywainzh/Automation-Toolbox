@@ -224,21 +224,13 @@ def _build_cloud_provider(cfg: dict, *, proxy: str = "", logger=None):
 
 def _create_cloud_email(*, cloud_provider, available_domains: list[str], logger) -> str:
     """通过设置页配置的 Cloud Mail 为本轮注册创建一个新邮箱。"""
-    if cloud_provider is None or not available_domains:
-        raise RuntimeError("Cloud Mail 可用域名未配置")
-    import random
-    from apps.bitdeer.utils.email_name import generate_email_local_part
+    from shared.utils.email_name import create_cloud_email
 
-    for attempt in range(1, 4):
-        try:
-            account = cloud_provider.create_account(
-                generate_email_local_part(), random.choice(available_domains)
-            )
-            logger.info("Cloud Mail 已新建本轮邮箱: %s", account.email)
-            return account.email
-        except Exception as exc:
-            logger.warning("Cloud Mail 新建邮箱失败（第 %d/3 次）: %s", attempt, exc)
-    raise RuntimeError("Cloud Mail 连续新建邮箱失败（已重试 3 次）")
+    return create_cloud_email(
+        cloud_provider=cloud_provider,
+        available_domains=available_domains,
+        logger=logger,
+    )
 
 
 def _save_account(account, output_dir: str) -> None:

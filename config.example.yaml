@@ -130,3 +130,17 @@ apps:
       account_name_prefix: ""
     defaults:
       count: 1
+
+  anyun:
+    timeout: 15                   # 覆盖 common.timeout：这套接口很快，60s 太长
+    api:
+      base_url: "https://api.anyunvpn.com"
+    device:                       # 伪装成的 iOS 客户端，与 app 内置值保持一致
+      name: "iPhone13,4"
+      os_version: "16.2"
+      type: ios
+      user_agent: "evvpn/7 CFNetwork/1402.0.8 Darwin/22.2.0"
+    output:
+      dir: output
+    defaults:
+      count: 1

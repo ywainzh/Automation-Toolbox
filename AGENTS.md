@@ -2,14 +2,14 @@
 
 ## Git 推送规范（必须遵守）
 
-本仓库为 `github.com/ywainzh/ProxyScrape-Auto-Registration`，所有者账号为
+本仓库为 `github.com/ywainzh/Automation-Toolbox`，所有者账号为
 **`ywainzh`**。推送必须使用环境变量 token，**禁止**触发 Git Credential
 Manager（GCM）登录弹窗，**禁止**把 token 写入任何配置文件或远程 URL。
 
 ### 正确的推送方式（一次性 URL 内嵌 token）
 
 ```bash
-git push "https://x-access-token:${GH_TOKEN_YWAINZH}@github.com/ywainzh/ProxyScrape-Auto-Registration.git" main
+git push "https://x-access-token:${GH_TOKEN_YWAINZH}@github.com/ywainzh/Automation-Toolbox.git" main
 ```
 
 要点：
