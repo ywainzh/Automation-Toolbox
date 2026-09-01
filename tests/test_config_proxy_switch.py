@@ -14,7 +14,7 @@ def _cfg() -> dict:
             "proxy": "http://user:secret@1.2.3.4:2260",
             "proxy_pool": {"enabled": True, "file": "proxies.txt"},
         },
-        "apps": {"grok": {}, "bitdeer": {}, "proxyscrape": {}},
+        "apps": {"bitdeer": {}, "proxyscrape": {}},
     }
 
 
@@ -26,8 +26,8 @@ def proxy_env(monkeypatch):
 
 def test_switch_on_keeps_configured_proxy(proxy_env):
     cfg = _cfg()
-    apply_proxy_switch(cfg, "grok", True)
-    flat = flatten_app_config(cfg, "grok")
+    apply_proxy_switch(cfg, "bitdeer", True)
+    flat = flatten_app_config(cfg, "bitdeer")
     assert flat["proxy"] == "http://user:secret@1.2.3.4:2260"
     assert flat["proxy_pool"]["enabled"] is True
     assert os.environ.get("HTTPS_PROXY") == "http://127.0.0.1:7897"
@@ -35,8 +35,8 @@ def test_switch_on_keeps_configured_proxy(proxy_env):
 
 def test_switch_off_clears_proxy_pool_and_env(proxy_env):
     cfg = _cfg()
-    apply_proxy_switch(cfg, "grok", False)
-    flat = flatten_app_config(cfg, "grok")
+    apply_proxy_switch(cfg, "bitdeer", False)
+    flat = flatten_app_config(cfg, "bitdeer")
     assert flat["proxy"] == ""
     assert flat["proxy_pool"]["enabled"] is False
     assert flat["proxy_pool"]["file"], "只关开关，不该丢掉代理池文件配置"
@@ -46,7 +46,7 @@ def test_switch_off_clears_proxy_pool_and_env(proxy_env):
 
 def test_switch_off_does_not_touch_common_or_other_apps(proxy_env):
     cfg = _cfg()
-    apply_proxy_switch(cfg, "grok", False)
+    apply_proxy_switch(cfg, "proxyscrape", False)
     assert cfg["common"]["proxy"] == "http://user:secret@1.2.3.4:2260"
     assert flatten_app_config(cfg, "bitdeer")["proxy"] == (
         "http://user:secret@1.2.3.4:2260"

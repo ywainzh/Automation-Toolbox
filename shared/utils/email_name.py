@@ -1,6 +1,6 @@
 """项目级邮箱名生成：英文名 + 3-4 位数字，域名从可用列表随机选取。
 
-各注册任务（ProxyScrape / Bitdeer / Grok）新建 Cloud Mail 时共用本模块，
+各注册任务（ProxyScrape / Bitdeer）新建 Cloud Mail 时共用本模块，
 避免各 app 各自维护一份名字库和「只取第一个域名」的旧逻辑。
 
 名字来自 ``faker`` 的 en_US 人名库（690 个名 / 1000 个姓），取代原先手写的
