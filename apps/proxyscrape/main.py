@@ -23,6 +23,7 @@ import yaml
 
 from shared.core.proxy import safe_proxy_label
 from shared.utils.logger import get_logger
+from shared.utils.progress import RunProgress
 
 PROXYSCRAPE_API_BASE_URL = "https://dashboard.proxyscrape.com/v2"
 PROXYSCRAPE_SIGN_UP_URL = "https://dashboard.proxyscrape.com/v2/sign-up"
@@ -549,8 +550,10 @@ def main(
     output_retention_days = int(
         _deep_get(cfg, "output.retention_days", 7)
     )
+    progress = RunProgress(total=count)
 
     for i in range(1, count + 1):
+        progress.mark_started()
         logger.info("===== 第 %d/%d 次注册开始 =====", i, count)
         client = None
         email = ""
@@ -589,6 +592,7 @@ def main(
             )
             result = flow.run(email=email, password=password)
             successes += 1
+            progress.mark_finished(True)
             _print_summary(result)
             path = ""
             if output_dir:
@@ -609,6 +613,7 @@ def main(
                     logger.warning("节点上传/导入流程失败（注册已成功）: %s", e)
         except Exception as e:
             failures += 1
+            progress.mark_finished(False)
             failed_emails.append(email)
             logger.error("第 %d/%d 次注册失败: %s", i, count, e)
         finally:

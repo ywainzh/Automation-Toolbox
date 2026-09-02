@@ -45,6 +45,7 @@
       <span class="terminal-light"></span>
       <strong>实时日志</strong>
       <span id="terminal-job">{% if jobs %}{{ jobs[0].id }}{% else %}等待任务{% endif %}</span>
+      <span id="terminal-progress" class="terminal-progress" hidden></span>
     </div>
     <div class="terminal-actions">
       <a id="terminal-detail" class="icon-button {% if not jobs %}disabled{% endif %}" href="{% if jobs %}/jobs/{{ jobs[0].id }}{% else %}#{% endif %}" title="打开运行详情" aria-label="打开运行详情">
@@ -91,7 +92,7 @@
   </table>
 </section>
 
-<script src="/static/log-tail.js?v=6"></script>
+<script src="/static/log-tail.js?v=7"></script>
 <script>
 (() => {
   const form = document.getElementById('run-form');
@@ -99,6 +100,7 @@
   const logs = document.getElementById('task-logs');
   const terminalJob = document.getElementById('terminal-job');
   const terminalDetail = document.getElementById('terminal-detail');
+  const progressEl = document.getElementById('terminal-progress');
   const result = document.getElementById('run-result');
   const startButton = form.querySelector('.task-start');
   const preferenceInputs = [...form.querySelectorAll('[data-persist-preference]')];
@@ -107,6 +109,26 @@
   let timer = null;
   let refreshing = false;
   const stop = () => { if (timer) clearInterval(timer); timer = null; };
+
+  // 任务子进程上报的进度（##PROGRESS## 行已由 LogTail 摘出）：
+  // 标题栏显示 启动/进行中/成功/失败 四个计数胶囊。
+  const renderProgress = (p) => {
+    const started = Number(p.started) || 0;
+    const succeeded = Number(p.succeeded) || 0;
+    const failed = Number(p.failed) || 0;
+    const running = Math.max(0, started - succeeded - failed);
+    progressEl.replaceChildren();
+    [['tp-start', '启动', started], ['tp-run', '进行中', running], ['tp-ok', '成功', succeeded], ['tp-fail', '失败', failed]]
+      .forEach(([cls, label, value]) => {
+        const chip = document.createElement('span');
+        chip.className = `tp-chip ${cls}`;
+        chip.appendChild(document.createElement('i'));
+        chip.appendChild(document.createTextNode(`${label} ${value}`));
+        progressEl.appendChild(chip);
+      });
+    progressEl.hidden = false;
+  };
+  LogTail.onProgress = renderProgress;
   const setRunningState = (status) => {
     const busy = status === 'waiting' || status === 'running';
     // 全局并发可在设置页调大，上一个任务没跑完也允许再排一个：按钮只换文案不禁用。
@@ -189,6 +211,7 @@
     activeJobId = jobId;
     offset = 0;
     refreshing = false;
+    progressEl.hidden = true;
     LogTail.clear(logs); LogTail.append(logs, '正在连接任务日志...');
     setRunningState('waiting');
     terminalJob.textContent = jobId;

@@ -103,6 +103,45 @@
   box-shadow: 0 0 0 3px rgba(49, 189, 131, .12);
 }
 
+/* 任务进度胶囊：启动 / 进行中 / 成功 / 失败 */
+.terminal-progress {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-left: 2px;
+}
+
+.terminal-progress[hidden] {
+  display: none;
+}
+
+.tp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font: 11px/1 Manrope, sans-serif;
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+
+.tp-chip i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.tp-start { color: #aab6c8; background: rgba(170, 182, 200, .12); }
+.tp-start i { background: #aab6c8; }
+.tp-run { color: #62aaff; background: rgba(98, 170, 255, .14); }
+.tp-run i { background: #62aaff; }
+.tp-ok { color: #31bd83; background: rgba(49, 189, 131, .14); }
+.tp-ok i { background: #31bd83; }
+.tp-fail { color: #ff7070; background: rgba(255, 112, 112, .14); }
+.tp-fail i { background: #ff7070; }
+
 .terminal-actions {
   gap: 5px;
 }

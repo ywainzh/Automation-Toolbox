@@ -24,6 +24,7 @@ import yaml
 
 from shared.core.proxy import proxy_has_session_slot, render_proxy_session
 from shared.utils.logger import get_logger
+from shared.utils.progress import RunProgress
 
 logger = get_logger("main")
 _ACCOUNT_WRITE_LOCK = threading.Lock()
@@ -330,8 +331,21 @@ def _run_jobs(count: int, concurrency: int, worker) -> list[bool]:
     """以受控并发执行 worker(index)，返回按任务序号排列的成功标记。"""
     count, concurrency = _validate_run_options(count, concurrency)
     results = [False] * count
+    progress = RunProgress(total=count)
+
+    def tracked(index: int) -> bool:
+        # 每个子任务的启动/结束都上报一次，Web 终端标题栏据此显示计数。
+        progress.mark_started()
+        try:
+            ok = bool(worker(index))
+        except Exception:
+            progress.mark_finished(False)
+            raise
+        progress.mark_finished(ok)
+        return ok
+
     with ThreadPoolExecutor(max_workers=concurrency, thread_name_prefix="register") as executor:
-        futures = {executor.submit(worker, index): index for index in range(1, count + 1)}
+        futures = {executor.submit(tracked, index): index for index in range(1, count + 1)}
         for future in as_completed(futures):
             index = futures[future]
             try:

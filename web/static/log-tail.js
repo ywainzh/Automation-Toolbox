@@ -17,6 +17,17 @@
   const HARD_ERROR_RE = /(Traceback \(most recent call last\)|Exception:|\w*Error:|错误|失败)/;
   const WARNING_HINT_RE = /(?:^|\s)\w*(?:Warning|Warning):/;
 
+  // 任务子进程的进度标记行（shared/utils/progress.py 输出）：不进日志流，
+  // 交给页面回调 LogTail.onProgress(data) 更新标题栏计数。
+  const PROGRESS_PREFIX = '##PROGRESS##';
+  const PROGRESS_RE = /^##PROGRESS##\s*(\{.*\})\s*$/;
+
+  function parseProgress(text) {
+    const m = PROGRESS_RE.exec(text);
+    if (!m) return null;
+    try { return JSON.parse(m[1]); } catch (_) { return null; }
+  }
+
   function span(cls, text) {
     const el = document.createElement('span');
     if (cls) el.className = cls;
@@ -109,16 +120,34 @@
     const s = stateFor(pre);
     const segs = (s.buf + chunk).split('\n');
     s.buf = segs.pop();
-    if (segs.length) {
-      const first = segs.shift();
+    segs.forEach((line) => {
+      const progress = parseProgress(line);
+      if (progress !== null) {
+        // 半截标记行可能已临时渲染，先移除占位。
+        if (s.open) { s.open.remove(); s.open = null; }
+        if (typeof global.LogTail.onProgress === 'function') global.LogTail.onProgress(progress);
+        return;
+      }
       if (s.open) {
-        colorInto(s.open, first);
+        colorInto(s.open, line);
         s.open.insertAdjacentText('afterend', '\n');
         s.open = null;
       } else {
-        appendLine(pre, first);
+        appendLine(pre, line);
       }
-      segs.forEach((line) => appendLine(pre, line));
+    });
+    const whole = parseProgress(s.buf);
+    if (whole !== null) {
+      // 日志尾部不带换行（eof）时，完整的进度标记行也要触发回调。
+      if (s.open) { s.open.remove(); s.open = null; }
+      s.buf = '';
+      if (typeof global.LogTail.onProgress === 'function') global.LogTail.onProgress(whole);
+      return;
+    }
+    if (s.buf.startsWith(PROGRESS_PREFIX)) {
+      // 半截进度标记：不渲染占位，等下一块补全后再统一处理。
+      if (s.open) { s.open.remove(); s.open = null; }
+      return;
     }
     if (s.open) colorInto(s.open, s.buf);
     else if (s.buf !== '') {
@@ -135,5 +164,5 @@
     pre.replaceChildren();
   }
 
-  global.LogTail = {append, clear};
+  global.LogTail = {append, clear, onProgress: null};
 })(window);

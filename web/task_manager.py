@@ -59,6 +59,8 @@ class TaskManager:
                 "PYTHONUTF8": "1",
                 # 任务 stdout 通过管道回传给 Web；关闭缓冲才能实时显示日志。
                 "PYTHONUNBUFFERED": "1",
+                # 开启子任务进度标记上报（##PROGRESS## 行，Web 终端会摘出渲染计数）。
+                "AUTOMATION_PROGRESS": "1",
             },
         }
         if os.name == "nt":
