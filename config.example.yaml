@@ -9,6 +9,10 @@ common:
   timeout: 60
   retries: 3
   backoff: 1.0
+  # 代理地址。若是粘性会话网关（用户名后缀决定出口 IP），可写 {session}
+  # 占位符，程序会为每个并发任务替换成不同的会话名：该任务全程锁定一个 IP，
+  # 任务之间 IP 互不相同，并发因此不会被降级为 1。
+  # 例：proxy: "http://Default.{session}:PASSWORD@gateway.example:2260"
   proxy: ""
 
   proxy_pool:

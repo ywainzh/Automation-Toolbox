@@ -73,6 +73,23 @@ class MainConcurrencyTests(unittest.TestCase):
         self.assertEqual(
             _effective_registration_concurrency(5, proxy_pool=pool), 2
         )
+
+    def test_session_gateway_keeps_requested_concurrency(self) -> None:
+        gateway = "http://Default.{session}:pw@gw.test:2260"
+        self.assertEqual(
+            _effective_registration_concurrency(4, fixed_proxy=gateway), 4
+        )
+
+    def test_proxy_pool_still_wins_over_session_gateway(self) -> None:
+        pool = SimpleNamespace(available_count=2)
+        self.assertEqual(
+            _effective_registration_concurrency(
+                5, proxy_pool=pool,
+                fixed_proxy="http://Default.{session}:pw@gw.test:2260",
+            ),
+            2,
+        )
+
     def test_validate_run_options(self) -> None:
         self.assertEqual(_validate_run_options(5, 3), (5, 3))
         self.assertEqual(_validate_run_options(2, 5), (2, 2))

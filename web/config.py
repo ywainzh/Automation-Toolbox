@@ -290,7 +290,13 @@ def setting_sections() -> list[dict[str, Any]]:
                 {
                     "title": "代理设置",
                     "check": "proxy",
-                    "description": "不使用固定代理时保持为空。",
+                    "description": (
+                        "不使用固定代理时保持为空。"
+                        "粘性会话网关可在用户名里写 {session} 占位符（如 "
+                        "http://User.{session}:PASSWORD@gateway:2260），"
+                        "每个并发任务会替换成不同会话名，各自锁定一个出口 IP，"
+                        "并发不再被降为 1。"
+                    ),
                     "fields": [
                         {"path": "common.proxy", "label": "代理地址", "type": "text", "placeholder": "http://127.0.0.1:7897"},
                     ],

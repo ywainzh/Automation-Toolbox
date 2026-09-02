@@ -53,8 +53,16 @@ def _proxy_of(cfg: dict) -> str:
 
     节点池(proxy_pool)存在时由 ApiClient 优先于该值；本函数只负责把
     配置里显式指定的默认本地代理传给各 HTTP 客户端与 Turnstile 浏览器。
+
+    ``common.proxy`` 由各 app 共用，可能带 bitdeer 用的 ``{session}``
+    占位符。本 app 不做按任务分流，统一渲染成固定会话名，否则占位符会被
+    原样当成用户名发给网关。
     """
-    return str(_deep_get(cfg, "proxy", "") or "").strip()
+    from shared.core.proxy import render_proxy_session
+
+    return render_proxy_session(
+        str(_deep_get(cfg, "proxy", "") or ""), "proxyscrape"
+    )
 
 
 def _now() -> datetime:

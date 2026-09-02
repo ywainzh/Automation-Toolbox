@@ -12,7 +12,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
@@ -176,11 +175,6 @@ class BitdeerSignUpBrowser:
             opts["proxy"] = _build_camoufox_proxy(self._proxy_url)
         log_exit(self.logger, self._proxy_url)
         opts["window"] = (self.window_width, self.window_height)
-
-        # pproxy 桥会把全局 asyncio policy 改成 Selector；Playwright 主线程
-        # 在 Windows 需要 Proactor，这里恢复。
-        if os.name == "nt" and hasattr(asyncio, "WindowsProactorEventLoopPolicy"):
-            asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 
         self._camoufox = Camoufox(**opts)
         try:
@@ -988,7 +982,8 @@ class BitdeerSignUpBrowser:
             after_state: dict = {}
             current_bg = bg
             # 识别成功后清除上一题残留状态；本题的 /captcha 响应只由本轮点击产生。
-            self._captcha_result = {}
+            if not self._reset_captcha_result():
+                continue
             t_click0 = time.monotonic()
             for ci, (cx, cy) in enumerate(points):
                 if time.monotonic() >= solve_deadline:
@@ -1126,10 +1121,25 @@ class BitdeerSignUpBrowser:
         self.logger.info(
             "[监控] /captcha 校验通过，发码完成（页面跳转由后续注册步骤处理）")
 
+    def _reset_captcha_result(self) -> bool:
+        """清空上一题的 /captcha 结果；已通过则拒绝清空并返回 False。
+
+        /captcha 的 2000 可能迟到（慢于 12s 的判错窗口）。此时验证码其实
+        已经发出、邮件已在路上，但若把 ok 清掉，解题循环会继续换题重发，
+        直到 solve_timeout 判失败——表现为「邮箱收到了码，流程却报解题超时」。
+        因此 ok 一旦置位就必须粘住。
+        """
+        if self._captcha_result.get("ok"):
+            self.logger.info("[求解器] /captcha 已通过（响应迟到），停止换题")
+            return False
+        self._captcha_result = {}
+        return True
+
     def _resend_code(self, page) -> None:
         """重新点击发送验证码按钮；按钮因 60s 倒计时禁用时改用刷新换题兜底。"""
+        if not self._reset_captcha_result():
+            return
         self._no_widget_seconds = 0.0
-        self._captcha_result = {}
         self._login_result = {}
         try:
             btn = page.locator(f"button:has-text({_SEND_BUTTON_TEXT!r})").first
@@ -1143,7 +1153,8 @@ class BitdeerSignUpBrowser:
 
     def _refresh_captcha(self, page) -> None:
         """点刷新验证换一题（shadow DOM 坐标点击）。"""
-        self._captcha_result = {}
+        if not self._reset_captcha_result():
+            return
         try:
             pos = page.evaluate(r"""(() => {
               const walk = (root) => {

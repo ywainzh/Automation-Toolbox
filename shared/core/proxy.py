@@ -13,10 +13,15 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from typing import Any
 from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
+
+# 粘性会话网关的占位符，写在代理用户名里，例如
+# ``http://Default.{session}:pw@gateway:2260``
+PROXY_SESSION_PLACEHOLDER = "{session}"
 
 
 def resolve_proxies(proxy: str = "") -> dict[str, str] | None:
@@ -102,9 +107,36 @@ def safe_proxy_label(proxy: str = "") -> str:
     return f"{parsed.scheme or 'http'}://{host}{port}"
 
 
+def proxy_has_session_slot(proxy: str = "") -> bool:
+    """代理串是否带 ``{session}`` 占位符。
+
+    带占位符即声明这是一个粘性会话网关：同一 session 名固定一个出口 IP，
+    不同 session 名分到不同 IP。因此单个 URL 能充当多个互相独立的出口，
+    多任务并发注册不必再降级为串行。
+    """
+    return PROXY_SESSION_PLACEHOLDER in str(proxy or "")
+
+
+def render_proxy_session(proxy: str = "", session: str = "") -> str:
+    """把代理串里的 ``{session}`` 替换成本次会话名。
+
+    必须在任何 URL 解析之前调用：占位符残留会被原样当作用户名的一部分
+    发给网关，认证直接失败。session 名过滤为 ``[A-Za-z0-9_-]``，避免
+    ``:`` / ``@`` 之类字符破坏 URL 结构。
+    """
+    value = str(proxy or "")
+    if not proxy_has_session_slot(value):
+        return value.strip()
+    name = re.sub(r"[^A-Za-z0-9_-]", "", str(session or "")) or "default"
+    return value.replace(PROXY_SESSION_PLACEHOLDER, name).strip()
+
+
 __all__ = [
     "resolve_proxies",
     "apply_proxies",
     "proxy_server_url",
     "safe_proxy_label",
+    "PROXY_SESSION_PLACEHOLDER",
+    "proxy_has_session_slot",
+    "render_proxy_session",
 ]

@@ -130,11 +130,9 @@ class AuthenticatedProxyBridge:
         try:
             import pproxy
 
-            if hasattr(asyncio, "WindowsSelectorEventLoopPolicy"):
-                asyncio.set_event_loop_policy(
-                    asyncio.WindowsSelectorEventLoopPolicy()
-                )
-            loop = asyncio.new_event_loop()
+            # pproxy 需要 selector 循环，但只能改本线程：set_event_loop_policy
+            # 是进程级的，并发时会把主线程 Playwright 需要的 Proactor 策略踩掉。
+            loop = asyncio.SelectorEventLoop()
             asyncio.set_event_loop(loop)
             self._loop = loop
             server = pproxy.Server(f"http://{self.host}:{self.port}")

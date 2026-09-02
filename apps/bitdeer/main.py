@@ -22,6 +22,7 @@ from datetime import datetime
 
 import yaml
 
+from shared.core.proxy import proxy_has_session_slot, render_proxy_session
 from shared.utils.logger import get_logger
 
 logger = get_logger("main")
@@ -124,6 +125,9 @@ def _build_components(
         if proxy_override is not None
         else str(_deep_get(cfg, "proxy", "") or "").strip()
     )
+    # proxy_override 已是渲染好的地址；这里兜住未走 override 的调用方，
+    # 保证 {session} 占位符绝不会原样发给网关（无占位符时原样返回）。
+    effective_proxy = render_proxy_session(effective_proxy, task_id or "default")
     # 通道只保留任务序号：run_id 每行重复一遍毫无信息量（整份日志本来就属于同一次运行），
     # 定位代码位置改由格式里的 filename:lineno 承担。
     task_logger = get_logger(task_id or "task")
@@ -276,8 +280,11 @@ def _import_to_sub2api(account, cfg: dict, *, proxy_override: str | None = None)
         group_name=str(_deep_get(cfg, "sub2api_account.group_name", "bitdeer")),
         concurrency=int(_deep_get(cfg, "sub2api_account.concurrency", 10)),
         timeout=float(_deep_get(cfg, "sub2api.timeout", 60)),
-        proxy=(str(proxy_override).strip() if proxy_override is not None
-               else str(_deep_get(cfg, "proxy", "") or "")),
+        proxy=render_proxy_session(
+            str(proxy_override).strip() if proxy_override is not None
+            else str(_deep_get(cfg, "proxy", "") or ""),
+            "sub2api",
+        ),
     )
     try:
         importer.import_account(name=name, api_key=account.api_key)
@@ -311,6 +318,9 @@ def _effective_registration_concurrency(
         raise ValueError("并发数必须大于 0")
     if proxy_pool is not None:
         return max(1, min(requested, int(proxy_pool.available_count)))
+    if proxy_has_session_slot(fixed_proxy):
+        # 粘性会话网关：每个任务用各自的 session 名，出口互不相同。
+        return requested
     if requested > 1 and not allow_shared_egress:
         return 1
     return requested
@@ -351,6 +361,14 @@ def _run_one_registration(
         if proxy_pool is not None:
             leased_proxy = proxy_pool.acquire_lease()
             proxy_url = leased_proxy.url
+        else:
+            configured_proxy = str(_deep_get(cfg, "proxy", "") or "")
+            if proxy_has_session_slot(configured_proxy):
+                # 会话名带随机后缀：同一任务全程锁定一个出口 IP，
+                # 不同任务、不同轮次都拿到互不相同的 IP。
+                session = f"t{index}_{uuid.uuid4().hex[:6]}"
+                proxy_url = render_proxy_session(configured_proxy, session)
+                logger.info("并发任务 %d 使用代理会话 %s", index, session)
         build_kwargs = {}
         if proxy_url is not None:
             build_kwargs["proxy_override"] = proxy_url
@@ -442,7 +460,8 @@ def main(argv: list[str] | None = None) -> int:
         if proxy_pool is None:
             logger.warning(
                 "未配置独立代理出口，注册并发已从 %d 自动降为 1；"
-                "显式传 --allow-shared-egress 才允许共享出口",
+                "若代理是粘性会话网关，可在用户名中写入 {session} 占位符；"
+                "或显式传 --allow-shared-egress 接受共享出口",
                 requested_concurrency,
             )
         else:
